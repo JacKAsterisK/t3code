@@ -69,7 +69,7 @@ export async function prepareProductionStageLocks(root: string, write = false) {
   await assertValidationRoot(root);
   const supplied = new Map<string, Uint8Array>();
   for (const path of STAGE_PROJECTION_INPUTS)
-    supplied.set(path, await readValidationFile(NodePath.join(root, path), 16 * 1024 ** 2));
+    supplied.set(path, await readValidationFile(NodePath.join(root, path), 32 * 1024 ** 2));
   const snapshot = (path: string) => {
     const bytes = supplied.get(path);
     if (!bytes) throw new Error("Missing snapshotted production-stage input.");
@@ -78,12 +78,12 @@ export async function prepareProductionStageLocks(root: string, write = false) {
   for (const stage of Object.values(describeProductionStages(snapshot).stages))
     for (const path of Object.values(stage.workspace.patchedDependencies ?? {})) {
       relativeWindowsPath(path);
-      supplied.set(path, await readValidationFile(NodePath.join(root, path), 16 * 1024 ** 2));
+      supplied.set(path, await readValidationFile(NodePath.join(root, path), 32 * 1024 ** 2));
     }
   const { files, inputs } = projectProductionStageFiles(snapshot);
   for (const [path, bytes] of inputs)
     if (
-      sha256(await readValidationFile(NodePath.join(root, path), 16 * 1024 ** 2)) !== sha256(bytes)
+      sha256(await readValidationFile(NodePath.join(root, path), 32 * 1024 ** 2)) !== sha256(bytes)
     )
       throw new Error("Production-stage source input changed during preparation.");
   const directory = NodePath.join(root, "scripts", "lan", "locks");
@@ -100,7 +100,7 @@ export async function prepareProductionStageLocks(root: string, write = false) {
   } else
     for (const [name, bytes] of files)
       if (
-        sha256(await readValidationFile(NodePath.join(directory, name), 16 * 1024 ** 2)) !==
+        sha256(await readValidationFile(NodePath.join(directory, name), 32 * 1024 ** 2)) !==
         sha256(bytes)
       )
         throw new Error(`Production-stage projection is stale: ${name}.`);

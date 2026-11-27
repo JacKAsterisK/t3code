@@ -2,23 +2,23 @@
   "schemaVersion": 1,
   "mode": "exact-root-lock-projection",
   "sourceInputs": {
-    "apps/desktop/package.json": "bd3c8a625097ddddd3c54265f0f645c55ad34e7acc589f4864a78138871abaff",
-    "apps/server/package.json": "0a7ed6ab1515cde692ae06c041f8007becf70cb22b90b6025decebe9d2fd08f8",
-    "package.json": "f6a4520622de4e11f9232cd76387967559d68850b62752af9189a0a86909b63d",
-    "patches/@cursor__sdk@1.4.2.patch": "d9747bbf2d8fa7529b74b690087b70b3b2662fcba0d4d3148afc3b956171b54a",
+    "apps/desktop/package.json": "789066c53a64078ccd0b8d7e0c3f832a82a3a9e2594fa5311e9cf37dbce05565",
+    "apps/server/package.json": "94753fa6e545fa6d9c9f76998d29939db50ec11f1be62c8f35eebd5a5ca1d64a",
+    "package.json": "9d1eea5e8d1aae882f44e0a2bf1a1bcd965b267b58311544eaf3053f1239fba1",
+    "patches/@cursor__sdk@1.5.0.patch": "7fe8889d7916196c56006cf15a39abba4099feb2c567b4030b82a09364cee500",
     "patches/@ff-labs__fff-node@0.11.0.patch": "93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252",
     "patches/node-pty@1.2.0-beta.15.patch": "ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30",
-    "pnpm-lock.yaml": "51960064d63f2697bfcbf776d86c416b7150c1cb634dd80a9e97a57baf913dcc",
-    "pnpm-workspace.yaml": "7d410719d715401dc1a0e0ca2ec2bc445a318ee1e706d0e34d35f8d74f177df8"
+    "pnpm-lock.yaml": "84e453cb10c1f9e465300126c584121687d42d64e0bf4695038d7d528afc7f2f",
+    "pnpm-workspace.yaml": "6e69bcf4b82f0c1000368db473e3da80632e2f5dd0f662c927b2fe7235729df1"
   },
   "stages": {
     "desktop": {
-      "sha256": "42add5af48c97a505c2e841eee1a4554b988df48364dc5449950730d7ec45c8a",
+      "sha256": "41c3071f8cde1e7208f73837917d03f0b8dfab653face16344646b57c0daff2b",
       "snapshots": 66,
       "packageManagerVerificationRequired": "pnpm@12.14.0"
     },
     "server": {
-      "sha256": "409d3202e782b6ba0184464c8333117d38d5716332dcdd25bd02245a10ad0086",
+      "sha256": "af10fe7d2b11fc930cde34b35f69441a52b09e963eb16b27679f64427581dba4",
       "snapshots": 78,
       "packageManagerVerificationRequired": "pnpm@12.14.0"
     }

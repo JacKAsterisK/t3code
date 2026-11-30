@@ -589,6 +589,9 @@ decision and may need a normal close before this update.
   and reconnect behavior, and no plaintext fallback.
 - **Gaps:** there is no native replacement. This row also blocks native links
   over fleet routes (row 2).
+- **Follow-up:** Windows wildcard port selection can miss a port held by a
+  concrete-address listener. Apply managed-policy reachability before probing
+  non-loopback addresses.
 - **Decision:** keep. If native links are adopted over fleet routes, add one
   small adapter that gives the peer fetch the fleet's pinned trust, or use
   Tailscale routes instead. The

@@ -358,6 +358,7 @@ decision and may need a normal close before this update.
 | 14  | Task owners                                      | None                                                           | none (`cb9629e68`)                | keep                                                                                         |
 | 15  | Agent usage report (`usage_report`)              | Usage page and `/usage-limits`, no MCP tool                    | released (page only)              | keep ([design](usage-report-tool.md))                                                        |
 | 16  | MCP Events (`events/*`, `2026-07-28`)            | Native milestone events and sessionless requests (SEP-3415)    | released (always served)          | keep ([2026-11-26](#2026-11-26-sync-decisions))                                              |
+| 17  | Codex Full access command approvals              | Granular elicitation policy with command auto-accept (#40773)  | merged for LAN 1.0.55             | keep                                                                                         |
 
 ## Rows
 
@@ -1039,3 +1040,16 @@ Proposed; each step needs Dan's approval.
 - **Owner:** Dan. **Rollback:** drop the admission gate and the skips, and let
   upstream's milestone events answer `events/*`.
 - **Revisit:** when the fork's events move onto the native implementation.
+
+### 17. Codex Full access command approvals
+
+- **LAN 1.0.54:** `107a31d555` included upstream #37104 and still showed
+  `item/commandExecution/requestApproval` prompts for Full access commands.
+- **Upstream:** `f29c824614` (#40773), merged for LAN 1.0.55, accepts ordinary
+  command approvals during Full access turns. Keep the native handler in
+  [CodexAdapterV2](../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts).
+- **Must preserve:** MCP elicitations for browser and app access, managed-network
+  approval handling and the existing approval behavior in other runtime modes.
+- **Tests:** [CodexAdapterV2.test.ts](../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts)
+  covers runtime defaults, ordinary and managed-network command requests, and MCP elicitations.
+- **Owner:** Dan. **Revisit:** if Codex changes its approval or elicitation protocol.

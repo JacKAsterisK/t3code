@@ -2,24 +2,24 @@
   "schemaVersion": 1,
   "mode": "exact-root-lock-projection",
   "sourceInputs": {
-    "apps/desktop/package.json": "789066c53a64078ccd0b8d7e0c3f832a82a3a9e2594fa5311e9cf37dbce05565",
-    "apps/server/package.json": "94753fa6e545fa6d9c9f76998d29939db50ec11f1be62c8f35eebd5a5ca1d64a",
+    "apps/desktop/package.json": "9acb09288a5e466a42816a45dd8293de169c21025b1e37e434280dab17a19fe8",
+    "apps/server/package.json": "b4d0af6b7910b497dbbb314eeba0a1ddad625f256331659fe6088e70eda1cf45",
     "package.json": "9d1eea5e8d1aae882f44e0a2bf1a1bcd965b267b58311544eaf3053f1239fba1",
-    "patches/@cursor__sdk@1.5.0.patch": "7fe8889d7916196c56006cf15a39abba4099feb2c567b4030b82a09364cee500",
+    "patches/@cursor__sdk@1.5.2.patch": "38c103d5c83bd2276fa1b8788747df0b9aedb5ae0006aeb5bc351cd4cd32f95a",
     "patches/@ff-labs__fff-node@0.11.0.patch": "93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252",
     "patches/node-pty@1.2.0-beta.15.patch": "ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30",
-    "pnpm-lock.yaml": "84e453cb10c1f9e465300126c584121687d42d64e0bf4695038d7d528afc7f2f",
-    "pnpm-workspace.yaml": "6e69bcf4b82f0c1000368db473e3da80632e2f5dd0f662c927b2fe7235729df1"
+    "pnpm-lock.yaml": "3cffab2c0711353d6079d85c54239a1b506f7835a5ad4c72b9664ab01dd1810b",
+    "pnpm-workspace.yaml": "56dc9566c6a3d69e685a2790df4287c91d449ca7ded711fb454db12cfb3805a7"
   },
   "stages": {
     "desktop": {
-      "sha256": "41c3071f8cde1e7208f73837917d03f0b8dfab653face16344646b57c0daff2b",
+      "sha256": "54f5328f36ca41be53b5dfb4e15d246ab959189a1da3f368347ba1899f8f9841",
       "snapshots": 66,
       "packageManagerVerificationRequired": "pnpm@12.14.0"
     },
     "server": {
-      "sha256": "af10fe7d2b11fc930cde34b35f69441a52b09e963eb16b27679f64427581dba4",
-      "snapshots": 78,
+      "sha256": "22f7f691c4ef4b7fbde2b77ec0c5289771f24b5fdb3486b3986fc42f1905bbe8",
+      "snapshots": 75,
       "packageManagerVerificationRequired": "pnpm@12.14.0"
     }
   },

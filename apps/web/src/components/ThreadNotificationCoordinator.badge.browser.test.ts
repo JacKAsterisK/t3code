@@ -1,12 +1,29 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import {
+  AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type ServerConfig,
+  ServerConfigStreamEvent,
+  ServerSettings,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +35,9 @@ import { serverEnvironment } from "../state/server";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
+  configLayer: null as Layer.Layer<
+    EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore
+  > | null,
   mode: "notifications",
   inApp: false,
   selfOwnerId: "",
@@ -30,6 +50,16 @@ const state = vi.hoisted(() => ({
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
+vi.mock("../connection/runtime", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Layer = await import("effect/Layer");
+  const Effect = await import("effect/Effect");
+  return {
+    connectionAtomRuntime: Atom.runtime(
+      Layer.unwrap(Effect.sync(() => state.configLayer ?? Layer.empty)),
+    ),
+  };
+});
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
   return {
@@ -103,9 +133,29 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const ONE = EnvironmentId.make("one");
 const TWO = EnvironmentId.make("two");
+const hostTarget = new PrimaryConnectionTarget({
+  environmentId: ONE,
+  label: ONE,
+  httpBaseUrl: "http://one.example.test",
+  wsBaseUrl: "ws://one.example.test",
+});
 const configAtom = Atom.family((_id: EnvironmentId | null) => Atom.make<ServerConfig | null>(null));
 const configWithOwner = (defaultOwnerId: string | null) =>
-  ({ fleetUsers: { users: [], machineId: null, defaultOwnerId } }) as unknown as ServerConfig;
+  ({
+    environment: { environmentId: ONE, serverVersion: "1.0.55", capabilities: {} },
+    providers: [],
+    settings: DEFAULT_SERVER_SETTINGS,
+    fleetUsers: {
+      users: [
+        { id: "gavin", name: "Gavin" },
+        { id: "dan", name: "Dan" },
+      ],
+      machineId: "one",
+      defaultOwnerId,
+    },
+  }) as unknown as ServerConfig;
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
+const decodeConfigEvent = Schema.decodeUnknownSync(ServerConfigStreamEvent);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
@@ -209,9 +259,67 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
     }),
   };
 }
+
+function configSubscription(cachedConfig?: ServerConfig) {
+  const initialConfig = Promise.withResolvers<ServerConfig>();
+  const subscribed = Promise.withResolvers<(event: ServerConfigStreamEvent) => void>();
+  const subscribeServerConfig = vi.fn(() =>
+    Stream.callback<ServerConfigStreamEvent>((events) =>
+      Effect.sync(() => subscribed.resolve((event) => void Queue.offerUnsafe(events, event))),
+    ),
+  );
+  const session = {
+    initialConfig: Effect.promise(() => initialConfig.promise),
+    subscribeServerConfig,
+  } as unknown as RpcSession;
+  const registryLayer = Layer.effect(
+    EnvironmentRegistry.EnvironmentRegistry,
+    Effect.gen(function* () {
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: hostTarget,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session)),
+        prepared: yield* SubscriptionRef.make(Option.none()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      });
+      return {
+        followStream: ((environmentId, stream) =>
+          environmentId === ONE
+            ? Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor)
+            : Stream.never) as EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"],
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"];
+    }),
+  );
+  const layer = Layer.merge(
+    registryLayer,
+    Layer.mock(Persistence.EnvironmentCacheStore)({
+      loadServerConfig: () => Effect.succeed(Option.fromUndefinedOr(cachedConfig)),
+      saveServerConfig: () => Effect.void,
+    }),
+  );
+  return {
+    layer,
+    subscribeServerConfig,
+    confirm: async (config: ServerConfig) => {
+      initialConfig.resolve(config);
+      const send = await subscribed.promise;
+      send({ version: 1, type: "snapshot", config });
+    },
+    deliver: async (event: unknown) => {
+      const send = await subscribed.promise;
+      send(decodeConfigEvent(event));
+    },
+  };
+}
+
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup({ primary = true }: { primary?: boolean } = {}) {
+function setup({
+  primary = true,
+  subscription,
+}: { primary?: boolean; subscription?: ReturnType<typeof configSubscription> } = {}) {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
   const catalog: EnvironmentCatalogState = {
@@ -222,12 +330,7 @@ function setup({ primary = true }: { primary?: boolean } = {}) {
         {
           target:
             environmentId === ONE && primary
-              ? new PrimaryConnectionTarget({
-                  environmentId,
-                  label: environmentId,
-                  httpBaseUrl: "http://one.example.test",
-                  wsBaseUrl: "ws://one.example.test",
-                })
+              ? hostTarget
               : new BearerConnectionTarget({
                   environmentId,
                   connectionId: environmentId,
@@ -239,7 +342,10 @@ function setup({ primary = true }: { primary?: boolean } = {}) {
       ]),
     ),
   };
-  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockImplementation(configAtom));
+  state.configLayer = subscription?.layer ?? null;
+  if (!subscription) {
+    stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockImplementation(configAtom));
+  }
   registry = AtomRegistry.make({ initialValues: [[environmentCatalog.catalogValueAtom, catalog]] });
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
@@ -386,6 +492,39 @@ it("uses the verified host or the device override when only linked configs exist
   state.selfOwnerId = "";
   app.setLocalDefault(null);
   expect(readThreadAlertOwnerId(registry)).toBeNull();
+});
+
+it("alerts the new default owner after a live fleet directory update without reconnecting", async () => {
+  const subscription = configSubscription();
+  await using app = setup({ subscription });
+  state.shells.set("one", shell({ ownerId: "dan" }, { id: "foreign", ownerId: "gavin" }));
+  app.start();
+  const initial = configWithOwner("gavin");
+  await subscription.confirm(initial);
+  await vi.waitFor(() => expect(readThreadAlertOwnerId(registry)).toBe("gavin"));
+
+  await subscription.deliver({
+    version: 1,
+    type: "settingsUpdated",
+    payload: {
+      settings: encodeServerSettings(initial.settings),
+      fleetUsers: configWithOwner("dan").fleetUsers,
+    },
+  });
+  await vi.waitFor(() => {
+    expect(registry.get(serverEnvironment.configValueAtom(ONE))?.fleetUsers?.defaultOwnerId).toBe(
+      "dan",
+    );
+  });
+  state.shells.set(
+    "one",
+    shell(
+      { ownerId: "dan", hasPendingApprovals: true },
+      { id: "foreign", ownerId: "gavin", hasPendingUserInput: true },
+    ),
+  );
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Approval needed"]);
+  expect(subscription.subscribeServerConfig).toHaveBeenCalledTimes(1);
 });
 
 it("keeps tracked ownership across disconnect when recalculating the badge", async () => {

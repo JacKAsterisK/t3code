@@ -1,5 +1,6 @@
 import * as ApprovalPeerAccess from "./auth/ApprovalPeerAccess.ts";
 import * as FleetAccessPolicy from "./lan/FleetAccessPolicy.ts";
+import * as FleetUsers from "./lan/FleetUsers.ts";
 import {
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
@@ -58,7 +59,8 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
   type ServerConfig,
-  type ServerConfigStreamEvent,
+  ServerConfigStreamEvent,
+  ServerSettings as ServerSettingsSchema,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
@@ -74,7 +76,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as Ref from "effect/Ref";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -225,6 +229,16 @@ const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
   type: "settingsUpdated",
   payload: { settings: settings as ServerConfig["settings"] },
 });
+
+const encodeConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const encodeServerSettings = Schema.encodeSync(ServerSettingsSchema);
+const decodeLegacySettingsUpdated = Schema.decodeUnknownSync(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("settingsUpdated"),
+    payload: Schema.Struct({ settings: ServerSettingsSchema }),
+  }),
+);
 
 it.effect("resends late editors without rolling back updates already sent", () =>
   Effect.gen(function* () {
@@ -1131,6 +1145,7 @@ it.effect.each([
   "direct-cached",
   "direct-failed",
   "direct-interrupted",
+  "fleet-directory",
 ] as const)(
   "%s endpoint discovery preserves initial config and updates through discovery and ACK",
   (discovery) =>
@@ -1162,8 +1177,23 @@ it.effect.each([
       const directStopped = yield* Deferred.make<void>();
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const rpcFailure = yield* Deferred.make<never, Error>();
+      const directory = {
+        machineId: "config-test",
+        defaultOwnerId: "gavin",
+        users: [
+          { id: "gavin", name: "Gavin" },
+          { id: "dan", name: "Dan" },
+        ],
+      };
+      const fleetDirectory = yield* SubscriptionRef.make(directory);
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        discovery === "fleet-directory"
+          ? Layer.mock(FleetUsers.FleetUsers)({
+              current: SubscriptionRef.get(fleetDirectory),
+              changes: SubscriptionRef.changes(fleetDirectory),
+            })
+          : Layer.empty,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
             Deferred.succeed(discoveryStarted, undefined).pipe(
@@ -1369,6 +1399,43 @@ it.effect.each([
           assert.equal(event.type, "settingsUpdated");
           yield* acknowledge;
         }
+      }
+      if (discovery === "fleet-directory") {
+        assert.deepEqual(snapshot.config.fleetUsers, directory);
+        const updated = { ...directory, defaultOwnerId: "dan" };
+        yield* SubscriptionRef.set(fleetDirectory, updated);
+        yield* TestClock.adjust("1 second");
+        const [event] = yield* Queue.clear(responses);
+        assert.equal(event?.type, "settingsUpdated", "the open RPC delivers the directory");
+        if (event?.type !== "settingsUpdated") return yield* Effect.die("Missing fleet directory");
+        assert.deepEqual(
+          event.payload.settings,
+          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
+        );
+        const wireEvent = encodeConfigStreamEvent(event);
+        assert.deepEqual(wireEvent, {
+          version: 1,
+          type: "settingsUpdated",
+          payload: {
+            settings: encodeServerSettings(event.payload.settings),
+            fleetUsers: updated,
+          },
+        });
+        assert.deepEqual(decodeLegacySettingsUpdated(wireEvent), {
+          version: 1,
+          type: "settingsUpdated",
+          payload: { settings: event.payload.settings },
+        });
+        yield* acknowledge;
+        yield* SubscriptionRef.set(fleetDirectory, { ...updated });
+        yield* TestClock.adjust("1 second");
+        assert.isEmpty(yield* Queue.clear(responses));
+        yield* Deferred.succeed(finishRemoteDiscovery, undefined);
+        const resolved = yield* Queue.take(responses);
+        assert.equal(resolved.type, "snapshot");
+        if (resolved.type !== "snapshot") return yield* Effect.die("Missing remote targets");
+        assert.deepEqual(resolved.config.fleetUsers, updated);
+        yield* acknowledge;
       }
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
       if (direct) yield* Deferred.await(directStopped);

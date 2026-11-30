@@ -374,7 +374,15 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
 
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
-  liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
+  liveUpdates: Stream.Stream<
+    | ServerConfigStreamEvent
+    | {
+        readonly type: "fleetUsersChanged";
+        readonly fleetUsers: NonNullable<ClientServerConfig["fleetUsers"]>;
+      },
+    E,
+    R
+  >,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
@@ -443,8 +451,25 @@ export const withLateConfigDiscovery = <E, R>(
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
+          case "fleetUsersChanged": {
+            if (JSON.stringify(current.fleetUsers) === JSON.stringify(event.fleetUsers)) {
+              return [current, []];
+            }
+            const next = { ...current, fleetUsers: event.fleetUsers };
+            // Older clients already decode this event and ignore the extra field.
+            return [
+              next,
+              [
+                {
+                  version: 1,
+                  type: "settingsUpdated",
+                  payload: { settings: current.settings, fleetUsers: event.fleetUsers },
+                },
+              ],
+            ];
+          }
           case "settingsUpdated":
-            return [{ ...current, settings: event.payload.settings }, [event]];
+            return [{ ...current, ...event.payload }, [event]];
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
           default:
             return [current, [event]];
@@ -3920,13 +3945,21 @@ export const layerWsRpc = (
                   payload: { settings },
                 })),
               );
+              const fleetDirectoryUpdates = Option.isSome(fleetUsers)
+                ? fleetUsers.value.changes.pipe(
+                    Stream.map((fleetUsers) => ({
+                      type: "fleetUsersChanged" as const,
+                      fleetUsers,
+                    })),
+                  )
+                : Stream.empty;
 
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
-                    settingsUpdates,
+                    Stream.merge(settingsUpdates, fleetDirectoryUpdates),
                     Stream.merge(
                       environmentThemeUpdates,
                       Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),

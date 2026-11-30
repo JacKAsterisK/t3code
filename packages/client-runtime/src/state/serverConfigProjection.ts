@@ -170,11 +170,19 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const fleetUsers =
+          event.payload.fleetUsers === undefined
+            ? projection.config.fleetUsers
+            : reuseUnchanged(projection.config.fleetUsers, event.payload.fleetUsers);
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings && fleetUsers === projection.config.fleetUsers
               ? projection.config
-              : { ...projection.config, settings },
+              : {
+                  ...projection.config,
+                  settings,
+                  ...(fleetUsers === undefined ? {} : { fleetUsers }),
+                },
           latestEvent: event,
           source: "live",
         };

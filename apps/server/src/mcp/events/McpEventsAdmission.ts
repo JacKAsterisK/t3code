@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
- * T3 Code LAN: the `/mcp` POSTs effect 4.0.5 would admit were `events/*` its own methods
+ * T3 Code LAN: the `/mcp` POSTs Effect would admit were `events/*` its own methods
  * (`addMcpHttpRoutes`, `mcpRuntime.ts` admission, its metadata decoder). Only ever stricter:
  * the rest reach effect unchanged and get its own errors. Pinned by McpEventsEndpoint.test.ts.
  */

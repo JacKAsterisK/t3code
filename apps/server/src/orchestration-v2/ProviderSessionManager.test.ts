@@ -699,7 +699,7 @@ function layerTest(input: {
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly serverSettingsLayer?: Layer.Layer<
     ServerSettings.ServerSettingsService,
-    ServerSettings.ServerSettingsError
+    ServerSettingsError
   >;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;

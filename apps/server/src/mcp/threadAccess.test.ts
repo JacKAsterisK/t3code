@@ -29,7 +29,7 @@ const client: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
 };
 
-const noThread = `No thread ${bareId} exists here. ${THREAD_ID_INPUT_FORMS}`;
+const noThread = (id: ThreadId) => `No thread ${id} exists here. ${THREAD_ID_INPUT_FORMS}`;
 const linksHint =
   "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
 
@@ -58,20 +58,18 @@ it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
     const error = yield* readBare([ThreadId.make(`mcp:${bareId}`)]);
 
     expect(error.code).toBe("thread_not_found");
-    expect(error.message).toBe(`${noThread} Did you mean \`mcp:${bareId}\`? ${linksHint}`);
+    expect(error.message).toBe(`${noThread(bareId)} Did you mean \`mcp:${bareId}\`? ${linksHint}`);
   }),
 );
 
 it.effect("points a bare launch hash at the mcp:launch: thread it belongs to", () =>
   Effect.gen(function* () {
-    const hash = "3f9a1c0be47d25a86e1f0c9d4b7a2e5f8c3d6b9a0e1f4c7d2a5b8e0f3c6d9a1b";
+    const hash = ThreadId.make("3f9a1c0be47d25a86e1f0c9d4b7a2e5f8c3d6b9a0e1f4c7d2a5b8e0f3c6d9a1b");
     const launched = ThreadId.make(`mcp:launch:${hash}`);
-    const error = yield* readBare([launched], client, ThreadId.make(hash));
+    const error = yield* readBare([launched], client, hash);
 
     expect(error.code).toBe("thread_not_found");
-    expect(error.message).toBe(
-      `The thread was not found. Did you mean \`${launched}\`? ${linksHint}`,
-    );
+    expect(error.message).toBe(`${noThread(hash)} Did you mean \`${launched}\`? ${linksHint}`);
   }),
 );
 
@@ -84,13 +82,13 @@ it.effect("tells a caller with linked environments that the thread may be on one
     expect(error.message).toContain("environmentId");
 
     const linksOff = yield* readBare([], { ...client, linkedEnvironments: false });
-    expect(linksOff.message).toBe(noThread);
+    expect(linksOff.message).toBe(noThread(bareId));
     const peerLink = yield* readBare([], {
       ...client,
       linkedEnvironments: true,
       client: { ...claudeCode, linked: true },
     });
-    expect(peerLink.message).toBe(noThread);
+    expect(peerLink.message).toBe(noThread(bareId));
 
     // A thread a fenced link started may not use this environment's links.
     const fencedThread = ThreadId.make("thread:started-by-fenced-link");
@@ -112,7 +110,7 @@ it.effect("tells a caller with linked environments that the thread may be on one
         },
       },
     );
-    expect(fenced.message).toBe(noThread);
+    expect(fenced.message).toBe(noThread(bareId));
   }),
 );
 

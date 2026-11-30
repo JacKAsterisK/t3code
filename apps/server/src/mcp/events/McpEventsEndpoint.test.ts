@@ -370,7 +370,7 @@ describe("MCP Events endpoint", () => {
 
   it.effect("admits exactly what effect admits, and leaves the rest to effect untouched", () =>
     Effect.gen(function* () {
-      const { post } = yield* serve();
+      const { post, settings } = yield* serve();
       type Variant = (method: string) => {
         readonly body: string;
         readonly headers?: Record<string, string>;
@@ -477,19 +477,17 @@ describe("MCP Events endpoint", () => {
       };
       for (const [name, variant] of Object.entries(variants)) {
         const tools = yield* post(variant("tools/list"));
-        const events = yield* post(variant("events/list"));
-        const unknown = yield* post(variant("t3/unknown"));
+        const request = variant("events/list");
+        const events = yield* post(request);
         // A notification is never an events request: it goes to effect like any other.
         if (name !== "notification")
           assert.strictEqual(admitted(events), admitted(tools), `${name}: admitted like effect`);
         if (!admitted(tools) || name === "notification") {
-          // Passed through: effect answers exactly as it does for any method it lacks.
-          assert.strictEqual(events.status, unknown.status, `${name}: status`);
-          assert.strictEqual(
-            events.text.replaceAll("events/list", "<method>"),
-            unknown.text.replaceAll("t3/unknown", "<method>"),
-            `${name}: body`,
-          );
+          yield* settings.updateSettings({ agentEventsEnabled: false });
+          const passthrough = yield* post(request);
+          yield* settings.updateSettings({ agentEventsEnabled: true });
+          assert.strictEqual(events.status, passthrough.status, `${name}: status`);
+          assert.strictEqual(events.text, passthrough.text, `${name}: body`);
         }
       }
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
@@ -528,7 +526,7 @@ describe("MCP Events endpoint", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect("pins effect 4.0.5: it neither advertises nor routes events itself", () =>
+  it.effect("upstream MCP leaves event discovery and routing unregistered", () =>
     Effect.gen(function* () {
       yield* HttpRouter.serve(
         McpServer.layerHttp({

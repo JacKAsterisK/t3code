@@ -56,6 +56,7 @@ it.effect("rejects a stale form save after deletion while preserving creation so
         interactionMode: "default",
         createdBy: "agent",
         creationSource: "mcp",
+        ownerId: "owner-at-creation",
       });
       const created = yield* service.upsert(input);
       const edit = yield* decodeUpsertInput({
@@ -64,12 +65,17 @@ it.effect("rejects a stale form save after deletion while preserving creation so
         title: "Edited",
         createdBy: undefined,
         creationSource: "web",
+        ownerId: "owner-after-edit",
       });
       const edited = yield* service.upsert(edit);
       expect(edited.task.title).toBe("Edited");
       expect(edited.task.createdBy).toBe("agent");
       expect(edited.task.creationSource).toBe("mcp");
-      expect((yield* service.list()).tasks[0]?.creationSource).toBe("mcp");
+      expect(edited.task.ownerId).toBe("owner-after-edit");
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        creationSource: "mcp",
+        ownerId: "owner-after-edit",
+      });
       yield* service.delete({ id: created.task.id });
 
       const failure = yield* service.upsert(edit).pipe(Effect.flip);

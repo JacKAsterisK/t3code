@@ -45,9 +45,9 @@ const openServer = (host?: string): Effect.Effect<NodeNet.Server, NetService.Net
     return closeServer(server);
   });
 
-const ownIpv4 = Object.values(NodeOS.networkInterfaces())
-  .flatMap((entries) => entries ?? [])
-  .find((entry) => entry.family === "IPv4" && !entry.internal)?.address;
+const interfaces = Object.values(NodeOS.networkInterfaces()).flatMap((entries) => entries ?? []);
+const ownIpv4 = interfaces.find((entry) => entry.family === "IPv4" && !entry.internal)?.address;
+const hasIpv6Loopback = interfaces.some((entry) => entry.family === "IPv6" && entry.internal);
 
 it.layer(NetService.layer)("NetService", (it) => {
   describe("Net helpers", () => {
@@ -123,8 +123,8 @@ it.layer(NetService.layer)("NetService", (it) => {
       ),
     );
 
-    for (const host of ["0.0.0.0", ""]) {
-      it.effect.skipIf(ownIpv4 === undefined)(
+    for (const host of ["0.0.0.0", "", "::"]) {
+      it.effect.skipIf(ownIpv4 === undefined || (host === "::" && !hasIpv6Loopback))(
         `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,
         () =>
           Effect.acquireUseRelease(
@@ -134,7 +134,7 @@ it.layer(NetService.layer)("NetService", (it) => {
                 const net = yield* NetService.NetService;
                 const selected = yield* net.findAvailablePort(getPort(server), host);
                 assert.notEqual(selected, getPort(server));
-                assert.equal(yield* net.canListenOnHost(selected, "0.0.0.0"), true);
+                assert.equal(yield* net.canListenOnHost(selected, host), true);
               }),
             closeServer,
           ),

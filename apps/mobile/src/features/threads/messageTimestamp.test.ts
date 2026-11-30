@@ -68,4 +68,10 @@ describe("createMessageTimeFormatter", () => {
     const format12 = createMessageTimeFormatter(false, "en-GB");
     expect(format12("2026-01-01T15:07:00.000Z", now)).toMatch(/^3:07\spm$/i);
   });
+
+  it("writes an earlier day's date in the given locale, not the system's", () => {
+    const formatGerman = createMessageTimeFormatter(true, "de");
+    const marchFifth = new Date(2026, 2, 5, 15, 7).toISOString();
+    expect(formatGerman(marchFifth, new Date(2026, 10, 8, 20, 0).getTime())).toBe("5.3. 15:07");
+  });
 });

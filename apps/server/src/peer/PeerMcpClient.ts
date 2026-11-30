@@ -255,9 +255,7 @@ const make = Effect.gen(function* () {
 
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
-      const resolved = yield* links
-        .resolve(input.environmentId)
-        .pipe(Effect.mapError(fromLinkError));
+      const resolved = yield* links.resolve(input.environmentId);
       const limitHeader = {
         ...(input.initiatingClientId === undefined
           ? {}
@@ -386,7 +384,17 @@ const make = Effect.gen(function* () {
       writeAllowed(input).pipe(
         Effect.andThen(
           effect.pipe(
+            Effect.tapError((error) =>
+              error === writeRefused ||
+              error._tag === "PeerMcpBeforeSendRefused" ||
+              error._tag === "HttpClientError" ||
+              error._tag === "TimeoutError" ||
+              (error._tag === "PeerLinkError" && error.reason === "unreachable")
+                ? Effect.void
+                : links.recordOutcome(input.environmentId, { error: error.message }),
+            ),
             Effect.catchTags({
+              PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
               TimeoutError: (cause) =>
                 Effect.fail(
                   new OrchestratorMcpFailure({
@@ -410,11 +418,6 @@ const make = Effect.gen(function* () {
                   }),
                 ),
             }),
-            Effect.tapError((error) =>
-              error === writeRefused || error._tag === "PeerMcpBeforeSendRefused"
-                ? Effect.void
-                : links.recordOutcome(input.environmentId, { error: error.message }),
-            ),
             Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
             Effect.catchTags({ PeerMcpBeforeSendRefused: (error) => Effect.fail(error.failure) }),
           ),

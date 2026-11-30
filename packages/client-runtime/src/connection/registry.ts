@@ -66,6 +66,8 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   splitOldFleetRoutes,
+  hasRelayRoute,
+  targetWithLabel,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -73,6 +75,8 @@ import {
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
 interface ConnectionRegistrationOptions {
+  readonly useRegistrationLabel?: boolean;
+  readonly sshTunnelClaim?: string;
   readonly knownAddressOnly?: boolean;
   readonly requireSavedConnection?: boolean;
   readonly fleetPickup?: boolean;
@@ -130,7 +134,8 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Succeeds with `false` and changes nothing when the environment is
      * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease.
+     * `assertKnownAddress`, checked under the environment's lease. A route added to a saved
+     * environment keeps the saved label unless `useRegistrationLabel` marks it as a requested edit.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -173,6 +178,16 @@ export class EnvironmentRegistry extends Context.Service<
     readonly reorderRoutes: (
       environmentId: EnvironmentId,
       routeIds: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      void,
+      | Persistence.ConnectionPersistenceError
+      | EnvironmentNotRegisteredError
+      | PlatformEnvironmentRemovalError
+      | ConnectionBlockedError
+    >;
+    readonly setLabel: (
+      environmentId: EnvironmentId,
+      label: string,
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -477,23 +492,20 @@ export const make = Effect.gen(function* () {
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
+      Stream.mapEffect(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: () => Effect.option(acquireSupervisor(environmentId)),
+        }),
+      ),
+      Stream.changesWith(
+        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+      ),
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
-          onSome: () =>
-            Stream.unwrap(
-              acquireSupervisor(environmentId).pipe(
-                Effect.match({
-                  onFailure: () => Stream.empty,
-                  onSuccess: (supervisor) =>
-                    Stream.provideService(
-                      stream,
-                      EnvironmentSupervisor.EnvironmentSupervisor,
-                      supervisor,
-                    ),
-                }),
-              ),
-            ),
+          onSome: (supervisor) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         }),
       ),
     );
@@ -686,13 +698,18 @@ export const make = Effect.gen(function* () {
         let entry = connectionRegistrationCatalogEntry(persistedRegistration);
         const route: ConnectionRoute = { target: entry.target, profile: entry.profile };
         if (previous !== undefined) {
-          const sameAddress = retiring ? undefined : findRouteToSameAddress(retained, route);
+          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          const namedRoute =
+            route.target._tag === "RelayConnectionTarget" || options?.useRegistrationLabel === true
+              ? route
+              : { ...route, target: targetWithLabel(route.target, previous.target.label) };
+          const sameAddress = retiring ? undefined : findRouteToSameAddress(retained, namedRoute);
           const routes = retained.filter(
             (existing) =>
               existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(route.target),
+              connectionRouteId(existing.target) === connectionRouteId(namedRoute.target),
           );
-          const next = withRoutes(previous, upsertRoute(routes, route));
+          const next = withRoutes(previous, upsertRoute(routes, namedRoute));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
           }
@@ -705,7 +722,11 @@ export const make = Effect.gen(function* () {
             previous?.enabled ?? !(yield* storage.listDisabled).includes(environmentId);
           entry = { ...rest, enabled };
         }
-        const persist = registrations.register(persistedRegistration, persistedRoutes(entry));
+        const persist = registrations.register(
+          persistedRegistration,
+          persistedRoutes(entry),
+          options?.sshTunnelClaim,
+        );
         const previousIdentity = replacement?.previousIdentity;
         if (
           identity !== undefined &&
@@ -1089,6 +1110,8 @@ export const make = Effect.gen(function* () {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
   }) {
+    // Keep lock acquisition interruptible. Once locked, publish the result of a
+    // catalog write even if the session closes while desktop IPC is pending.
     return yield* withLeaseLock(
       input.environmentId,
       Effect.gen(function* () {
@@ -1132,13 +1155,13 @@ export const make = Effect.gen(function* () {
           new Map(current).set(input.environmentId, next),
         );
         return Option.some(next);
-      }),
+      }).pipe(Effect.uninterruptible),
     ).pipe(
-      Effect.catch((error) =>
+      Effect.tapError((error) =>
         Effect.logWarning("Could not save routes learned from the environment.", {
           environmentId: input.environmentId,
           error,
-        }).pipe(Effect.as(Option.none<ConnectionCatalogEntry>())),
+        }),
       ),
     );
   });
@@ -1219,6 +1242,39 @@ export const make = Effect.gen(function* () {
         }
         if (reordered.every((route, index) => route === routes[index])) return;
         yield* replaceRoutesLocked(entry, reordered);
+      }),
+    );
+  });
+
+  const setLabel = Effect.fn("EnvironmentRegistry.setLabel")(function* (
+    environmentId: EnvironmentId,
+    label: string,
+  ) {
+    const trimmed = label.trim();
+    if (trimmed === "") {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("Environment label cannot be empty.")),
+      });
+    }
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = yield* userEntry(environmentId);
+        // T3 Connect owns the label of relay environments and would overwrite a local rename.
+        if (hasRelayRoute(entry)) {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            ...translatableDetail(msg("T3 Connect environments cannot be renamed here.")),
+          });
+        }
+        const routes = connectionRoutes(entry);
+        if (routes.every((route) => route.target.label === trimmed)) return;
+        // Only targets' labels are read, so profiles keep what the SSH broker last saved.
+        yield* replaceRoutesLocked(
+          entry,
+          routes.map((route) => ({ ...route, target: targetWithLabel(route.target, trimmed) })),
+        );
       }),
     );
   });
@@ -1391,6 +1447,7 @@ export const make = Effect.gen(function* () {
     remove,
     removeRoute,
     reorderRoutes,
+    setLabel,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

@@ -715,6 +715,9 @@ decision and may need a normal close before this update.
   out of `workGeneration` (`be56dd16c`). Fork 78 (#27383) recreates the
   message-search triggers to skip attachment placeholders; maintenance still
   skips `orchestration_v2_message_search_*`. #16731 and #25494 are still open.
+- **Must preserve:** `t3 doctor --dry-run` skips CLI startup writes (#44031).
+  Database inspection still takes LAN native admission to coordinate with Hub
+  maintenance, creating an empty `native-admission.lock` if absent.
 - **Gaps:** the proposed import works per thread, not per home. Resuming threads
   is not the same as cancelling work offline.
 - **Data:** `statev2.sqlite` and recovery receipts under `T3CodeLAN\recovery`.
@@ -722,6 +725,7 @@ decision and may need a normal close before this update.
 - **Decision:** keep. If #16731 lands, evaluate it as a replacement for the
   retained-conversation import. Do not resume the cancelled history migration.
 - **Tests:** `NativeMaintenance.test.ts`, `NativeDataGeneration.test.ts`,
+  `doctor.test.ts` (dry-run lock, directory contents and upload preservation),
   `scripts/lan/home-repair*.test.ts`, and the release receipt's
   `retained-lan-history-import` check.
 - **Owner:** Dan. **Rollback:** not applicable.

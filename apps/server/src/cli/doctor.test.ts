@@ -34,7 +34,7 @@ const layerHost = Layer.mergeAll(
   Layer.succeed(HostProcess.Environment, {}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
+it.effect("doctor --dry-run preserves user data and creates only the native admission lock", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -69,8 +69,13 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       ),
     );
 
-    assert.isTrue(yield* fs.exists(upload));
-    assert.deepEqual(yield* fs.readDirectory(baseDir), ["userdata"]);
+    assert.equal(yield* fs.readFileString(upload), "partial upload");
+    // LAN database inspection takes native admission even during a dry run.
+    assert.deepEqual((yield* fs.readDirectory(baseDir)).toSorted(), [
+      "native-admission.lock",
+      "userdata",
+    ]);
+    assert.equal(yield* fs.readFileString(path.join(baseDir, "native-admission.lock")), "");
     assert.deepEqual((yield* fs.readDirectory(stateDir)).toSorted(), [
       "attachments",
       "statev2.sqlite",

@@ -698,9 +698,12 @@ export const make = Effect.gen(function* () {
         let entry = connectionRegistrationCatalogEntry(persistedRegistration);
         const route: ConnectionRoute = { target: entry.target, profile: entry.profile };
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          // A saved rename applies to ordinary routes. Relay and fleet routes carry their labels.
           const namedRoute =
-            route.target._tag === "RelayConnectionTarget" || options?.useRegistrationLabel === true
+            route.target._tag === "RelayConnectionTarget" ||
+            options?.useRegistrationLabel === true ||
+            options?.fleetPickup === true ||
+            fleetTlsOfRoute(route) !== undefined
               ? route
               : { ...route, target: targetWithLabel(route.target, previous.target.label) };
           const sameAddress = retiring ? undefined : findRouteToSameAddress(retained, namedRoute);

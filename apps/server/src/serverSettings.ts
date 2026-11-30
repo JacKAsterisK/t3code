@@ -1571,7 +1571,7 @@ const make = Effect.gen(function* () {
                 materialized = { source: next, value: materializedExit.value };
               }),
             );
-            return materialized.value;
+            return materializedExit.value;
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
         );
         yield* emitChange(resolved);

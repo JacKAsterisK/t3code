@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off preferSchemaOverJson:off globalJsonInEffect:off -- The stopped helper owns a single SQLite writer and emits only reviewed work metadata.
+import * as NodeEffectCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -490,9 +491,10 @@ export const unfinishedWorkAt = Effect.fn("NativeUnfinishedWork.executeAt")(func
         const version = yield* tryIo(() => dataVersion(db));
         const backupDirectory = yield* backup(file);
         const database = NodeSqliteClient.layerFromDatabase(db);
-        const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-          Layer.provideMerge(database),
-        );
+        const stores = Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeEffectCrypto.layerDigest)),
+        ).pipe(Layer.provideMerge(database));
         const sink = EventSink.layer.pipe(Layer.provideMerge(stores));
         return yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;

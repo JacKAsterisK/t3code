@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Offline history import is limited to a transaction-owned staged home; source reads are SQLite read-only.
+import * as NodeEffectCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
@@ -387,7 +388,14 @@ async function readProjections(home: string, ids: readonly string[]) {
       const result: OrchestrationV2ThreadProjection[] = [];
       for (const id of ids) result.push(yield* store.getThreadProjection(ThreadId.make(id)));
       return result;
-    }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(database))), Effect.scoped),
+    }).pipe(
+      Effect.provide(
+        ProjectionStore.layer
+          .pipe(Layer.provide(NodeEffectCrypto.layerDigest))
+          .pipe(Layer.provide(database)),
+      ),
+      Effect.scoped,
+    ),
   );
 }
 const safeTypes = new Set([
@@ -1366,9 +1374,10 @@ export async function importHistory(input: {
     readerWorker: false,
     writerWorker: false,
   });
-  const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-    Layer.provideMerge(database),
-  );
+  const stores = Layer.mergeAll(
+    EventStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeEffectCrypto.layerDigest)),
+  ).pipe(Layer.provideMerge(database));
   const sink = EventSink.layer.pipe(Layer.provide(stores));
   await Effect.runPromise(
     Effect.gen(function* () {

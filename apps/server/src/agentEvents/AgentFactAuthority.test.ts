@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, OrchestrationV2DomainEventJson } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -37,7 +38,7 @@ const thread = {
 };
 const decode = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 const fixture = Layer.mergeAll(
-  ProjectionStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-a")),
   }),

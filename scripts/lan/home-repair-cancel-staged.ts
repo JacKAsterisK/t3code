@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Only synthetic or transaction-owned staged state is opened for domain cancellation; providers and workers are absent.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
@@ -17,9 +18,10 @@ export async function cancelRepairStagedWork(home: string, repairId: string) {
   await migrateRepairStagedHome(home);
   const file = NodePath.join(home, "userdata", "statev2.sqlite");
   const database = NodeSqliteClient.layer({ filename: file });
-  const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-    Layer.provideMerge(database),
-  );
+  const stores = Layer.mergeAll(
+    EventStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ).pipe(Layer.provideMerge(database));
   const sink = EventSink.layer.pipe(Layer.provideMerge(stores));
   const summary = await Effect.runPromise(
     cancelOfflineWork(repairId).pipe(

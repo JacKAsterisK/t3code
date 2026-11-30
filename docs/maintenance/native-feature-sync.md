@@ -8,6 +8,9 @@ approval before code or runtime changes.
 
 ## Baseline
 
+- LAN 1.0.55 refresh: upstream `4d01919e67` on `lan/upstream-merge-20261126`.
+  Application 0.1.13. Upstream migration 120 appends as LAN 134; home repair
+  recognizes schema 134.
 - LAN 1.0.55 upstream merge: upstream `6378cabd19` (933 commits after
   `15d945faef`), merged in two stages (`f29c824614`, then `6378cabd19`) on
   `lan/upstream-merge-20261126`. Upstream migrations 106 through 119 append as
@@ -89,6 +92,21 @@ can carry the card without changing its durable work digest. Hub opts into
 this admission only when it supports rollback with stale cards. A running
 version still owns its guarded-close
 decision and may need a normal close before this update.
+
+## 2026-11-29 sync decisions
+
+- Keep decision 17 and LAN-owned MCP events. The upstream tool exposure and
+  forge lookup changes retain fork admission and incoming launch provenance.
+- Apply the native reachability fix (rows 1, 4 and 13). Link lists probe live;
+  older persisted reachability errors are cleared by migration 134 (row 12).
+  Peer calls, thread reads and unlink keep the fleet pin, and tool sends keep the
+  live write ceiling. Fleet pickup retains labels supplied by their saved routes.
+- Adopt native configurable sidebar rows and keep machine grouping, machine-scoped
+  task creation and owner badges. Rows under machine headings omit the machine.
+- Use native thread links for LAN copies, including linked thread chips. Existing
+  telemetry and cloud conditions cover the upstream analytics and relay changes.
+- Regenerate the production stage locks from the root lock with the fleet keyring
+  dependency and the updated Cursor and Effect patches (row 11).
 
 ## 2026-11-26 sync decisions
 

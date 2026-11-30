@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, type AuthClientSession } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -112,7 +113,7 @@ const fixture = Effect.gen(function* () {
   const services = yield* Layer.build(
     Permissions.layer.pipe(
       Layer.provideMerge(Outside.layer),
-      Layer.provideMerge(Projection.layer),
+      Layer.provideMerge(Projection.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
       Layer.provideMerge(destination),
       Layer.provideMerge(sessionStore),
       Layer.provideMerge(caps),

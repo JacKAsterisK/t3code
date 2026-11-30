@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import { OrchestrationV2DomainEventJson } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -45,9 +46,10 @@ const thread = {
 const decode = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 const native = (id: string, type: string) =>
   decode({ id, type, threadId: "thread-a", occurredAt: at, payload: thread });
-const core = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-  Layer.provideMerge(layerDatabase),
-);
+const core = Layer.mergeAll(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+).pipe(Layer.provideMerge(layerDatabase));
 const sink = (label: string) =>
   Layer.build(
     EventSink.layer.pipe(

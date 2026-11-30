@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Standalone generated fixtures only; no credentials, provider adapters, workers or installed state.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -177,7 +178,7 @@ async function seedCancellationEvents(file: string, secondThread: boolean, unfin
   const database = NodeSqliteClient.layer({ filename: file });
   const stores = Layer.mergeAll(
     EventStore.layer,
-    ProjectionStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     TurnItemPositionStore.layer,
   ).pipe(Layer.provideMerge(database));
   const writers = EventSink.layer.pipe(Layer.provideMerge(stores));

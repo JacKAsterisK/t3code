@@ -77,7 +77,7 @@ const database = layerDatabase;
 const coreForDatabase = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
   const records = Layer.mergeAll(
     SourceStore.layer,
-    ProjectionStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     FleetUsers.layerStatic({
       users: [
         { id: "dan", name: "Dan" },

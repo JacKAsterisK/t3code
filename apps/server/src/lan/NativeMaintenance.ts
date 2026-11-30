@@ -893,6 +893,12 @@ function inspectWork(
             hash.update(table!);
             const durable = { ...row };
             for (const derived of derivedColumns) delete durable[derived];
+            // Migration 130 leaves historical fork membership absent in payload and index.
+            if (
+              table === "orchestration_v2_projection_threads" &&
+              durable.fork_run_ids_json === null
+            )
+              delete durable.fork_run_ids_json;
             hash.update(JSON.stringify(durable));
           }
         }

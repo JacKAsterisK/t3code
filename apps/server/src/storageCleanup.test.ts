@@ -930,9 +930,15 @@ describe("checkpoint ref cleanup", () => {
       Effect.gen(function* () {
         const { service, fs, repo, command, addThread, listRefs } =
           yield* checkpointCleanupFixture();
-        const prefix = (yield* addThread("many-checkpoints", { deleted: true }))[0]!.slice(0, -1);
+        // A long legacy prefix crosses the output limit with fewer refs to delete on Windows.
+        const owner = "many-checkpoints-" + "x".repeat(90);
+        const prefix = (yield* addThread(owner, { deleted: true, legacyOnly: true }))[0]!.slice(
+          0,
+          -1,
+        );
         const head = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
-        const refs = Array.from({ length: 12_283 }, (_, ordinal) => `${prefix}${ordinal}`).sort();
+        const refCount = Math.floor(1_000_000 / (prefix.length + 2)) + 1;
+        const refs = Array.from({ length: refCount }, (_, ordinal) => `${prefix}${ordinal}`).sort();
         // Seed the same refs in packed form without creating thousands of test-only loose files.
         yield* fs.writeFileString(
           NodePath.join(repo, ".git", "packed-refs"),
@@ -2075,8 +2081,8 @@ describe("deleted thread worktrees", () => {
         worktreeOnDelete: true,
         worktreeKeepWhen: "tracked-changes",
       });
-      const scratchRoot = `${fixture.config.baseDir}/scratch`;
-      const folder = `${scratchRoot}/quiet-otter`;
+      const scratchRoot = NodePath.join(fixture.config.baseDir, "scratch");
+      const folder = NodePath.join(scratchRoot, "quiet-otter");
       yield* fixture.fs.makeDirectory(folder, { recursive: true });
       yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
       fixture.setProjectRoots([scratchRoot]);

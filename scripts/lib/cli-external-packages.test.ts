@@ -66,29 +66,57 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
     const isPresent = (candidate: string) =>
       fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
 
-    const installed = new Map<string, PackageManifest>();
-    if (!(yield* isPresent(storeDir))) return installed;
+    if (!(yield* isPresent(storeDir))) return new Map<string, PackageManifest>();
 
-    for (const entry of yield* fileSystem.readDirectory(storeDir)) {
-      const modulesDir = path.join(storeDir, entry, "node_modules");
-      if (!(yield* isPresent(modulesDir))) continue;
+    const locations = yield* Effect.forEach(
+      yield* fileSystem.readDirectory(storeDir),
+      (entry) =>
+        Effect.gen(function* () {
+          const modulesDir = path.join(storeDir, entry, "node_modules");
+          if (!(yield* isPresent(modulesDir))) return [];
 
-      for (const owner of yield* fileSystem.readDirectory(modulesDir)) {
-        const names = owner.startsWith("@")
-          ? (yield* fileSystem.readDirectory(path.join(modulesDir, owner))).map(
-              (scoped) => `${owner}/${scoped}`,
-            )
-          : [owner];
-
-        for (const name of names) {
-          if (installed.has(name)) continue;
-          const manifestPath = path.join(modulesDir, name, "package.json");
-          if (!(yield* isPresent(manifestPath))) continue;
-          installed.set(name, decodeManifest(yield* fileSystem.readFileString(manifestPath)));
-        }
-      }
+          return (yield* Effect.forEach(yield* fileSystem.readDirectory(modulesDir), (name) =>
+            name.startsWith("@")
+              ? fileSystem
+                  .readDirectory(path.join(modulesDir, name))
+                  .pipe(
+                    Effect.map((scoped) =>
+                      scoped.map(
+                        (member) =>
+                          [
+                            name + "/" + member,
+                            path.join(modulesDir, name, member, "package.json"),
+                          ] as const,
+                      ),
+                    ),
+                  )
+              : Effect.succeed([[name, path.join(modulesDir, name, "package.json")] as const]),
+          )).flat();
+        }),
+      { concurrency: 16 },
+    );
+    const candidates = new Map<string, string[]>();
+    for (const [name, manifestPath] of locations.flat()) {
+      const paths = candidates.get(name);
+      if (paths === undefined) candidates.set(name, [manifestPath]);
+      else paths.push(manifestPath);
     }
-    return installed;
+    const manifests = yield* Effect.forEach(
+      candidates,
+      ([name, paths]) =>
+        Effect.gen(function* () {
+          for (const manifestPath of paths) {
+            if (yield* isPresent(manifestPath))
+              return [
+                name,
+                decodeManifest(yield* fileSystem.readFileString(manifestPath)),
+              ] as const;
+          }
+          return undefined;
+        }),
+      { concurrency: 16 },
+    );
+    return new Map(manifests.filter((entry) => entry !== undefined));
   }).pipe(Effect.cached, Effect.runSync);
 
   const isRuntimeExternal = isRuntimeExternalCliDependency;

@@ -146,7 +146,6 @@ const browserTestProject = {
       "katex",
       "micromark-util-combine-extensions",
       "pele/lazy",
-      "react-markdown",
       "remark-gfm",
       "remark-math",
       "remark-parse",

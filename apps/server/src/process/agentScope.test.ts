@@ -148,7 +148,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         exists: (path) =>
-          noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
+          path === "/bin/sh" ? Effect.succeed(!noBinSh) : fileSystem.exists(path),
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)

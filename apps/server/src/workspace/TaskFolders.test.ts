@@ -1074,7 +1074,7 @@ itWithLinks("adds a repository to an existing task folder on the thread's branch
   ),
 );
 
-it.live(
+itWithLinks(
   "links the other entries of every folder on the way to a repository added deep inside a link",
   () =>
     withState((state) =>
@@ -1105,7 +1105,7 @@ it.live(
     ),
 );
 
-it.live("keeps the link to a repository inside a linked folder when adding it fails", () =>
+itWithLinks("keeps the link to a repository inside a linked folder when adding it fails", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository, isLink } = yield* fixture;
@@ -1134,7 +1134,7 @@ it.live("keeps the link to a repository inside a linked folder when adding it fa
   ),
 );
 
-it.live("takes back a checkout whose hook failed and restores the repository's link", () =>
+itWithLinks("takes back a checkout whose hook failed and restores the repository's link", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;

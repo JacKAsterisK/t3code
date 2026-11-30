@@ -390,9 +390,10 @@ async function readProjections(home: string, ids: readonly string[]) {
       return result;
     }).pipe(
       Effect.provide(
-        ProjectionStore.layer
-          .pipe(Layer.provide(NodeEffectCrypto.layerDigest))
-          .pipe(Layer.provide(database)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeEffectCrypto.layerDigest),
+          Layer.provide(database),
+        ),
       ),
       Effect.scoped,
     ),

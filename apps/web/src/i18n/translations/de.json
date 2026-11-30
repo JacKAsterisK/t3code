@@ -13380,5 +13380,6 @@
   "dcb3d8070728e3ab": "{count} aktiv oder wartend auf {machine}",
   "ab47f58386924b4f": "Zurück",
   "7f8cb8174c6d288f": "Weiter",
-  "7537ee2dca0db946": "Dieser PC"
+  "7537ee2dca0db946": "Dieser PC",
+  "f4619a7126cf06ac": "Failed to assign thread"
 }

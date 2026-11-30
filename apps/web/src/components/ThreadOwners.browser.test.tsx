@@ -10,8 +10,9 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -65,10 +66,15 @@ const fleetRouter = () => getRouter(createMemoryHistory({ initialEntries: [threa
   await fleetRouter().load();
 }
 
-async function renderFleetApp(router: ReturnType<typeof fleetRouter>) {
+async function renderFleetApp(
+  router: ReturnType<typeof fleetRouter>,
+  boringSidebarEnabled = false,
+) {
+  appAtomRegistry.reset();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    boringSidebarEnabled,
   });
   await page.viewport(1400, 900);
   await router.load();
@@ -92,7 +98,7 @@ it("badges each row with its owner and filters the sidebar to Mine or Everyone",
   await expect.element(dansBadge).toHaveTextContent("D");
   await expect.element(row(GAVINS).getByRole("button", { name: "Managed by Gavin" })).toBeVisible();
 
-  await page.getByLabelText(/^Filter threads by project/).click();
+  await page.getByLabelText(/^Projects\b/).click();
   const ownerFilter = page.getByRole("group", { name: "Show threads managed by" });
   await ownerFilter.getByRole("button", { name: "Mine" }).click();
   await expect.element(row(GAVINS)).not.toBeInTheDocument();
@@ -102,13 +108,45 @@ it("badges each row with its owner and filters the sidebar to Mine or Everyone",
   await expect.element(row(GAVINS)).toBeVisible();
 });
 
+it.each([
+  { variant: "card", boring: false },
+  { variant: "folder", boring: true },
+])(
+  "keeps foreign Woke labels and controls visible in the $variant without live speech",
+  async ({ variant, boring }) => {
+    const snoozedUntil = DateTime.makeUnsafe("2026-03-18T19:12:28.000Z");
+    const local = { ...threadWithHistory("woke-dan", 1), ownerId: "dan", snoozedUntil };
+    const foreign = { ...threadWithHistory("woke-gavin", 1), ownerId: "gavin", snoozedUntil };
+    using _environment = installFakeEnvironment([DANS, local, foreign], {
+      fleetUsers: FLEET_USERS,
+    });
+    await using _app = await renderFleetApp(fleetRouter(), boring);
+    const wokeRow = (title: string) =>
+      page.getByTestId(`sidebar-row-${variant}`).filter({ hasText: title });
+    await expect.element(wokeRow(local.title)).toBeVisible();
+
+    const dismissWoke = (title: string) =>
+      wokeRow(title).getByRole("button", { name: "Dismiss Woke notification" });
+
+    const localWoke = dismissWoke(local.title);
+    await expect.element(localWoke).toBeVisible();
+    await expect.element(localWoke.getByRole("status")).toHaveTextContent("Woke");
+
+    const foreignWoke = dismissWoke(foreign.title);
+    await expect.element(foreignWoke).toBeVisible();
+    await expect.element(foreignWoke.getByText("Woke", { exact: true })).toBeVisible();
+    await expect.element(foreignWoke.getByRole("status")).not.toBeInTheDocument();
+  },
+);
+
 it("reassigns a thread from its badge", async () => {
   using _environment = installFakeEnvironment([DANS, GAVINS], { fleetUsers: FLEET_USERS });
   await using _app = await renderFleetApp(fleetRouter());
   const gavinsBadge = row(GAVINS).getByRole("button", { name: "Managed by Gavin" });
   await expect.element(gavinsBadge).toBeVisible();
 
-  await gavinsBadge.click();
+  gavinsBadge.element().focus();
+  await userEvent.keyboard("{Enter}");
   await page.getByRole("menuitemradio", { name: "Dan" }).click();
   await vi.waitFor(() => expect(dispatchedCommands()).toContainEqual(ownerSet(GAVINS.id, "dan")));
   // Clicking the badge opened its menu without opening the thread.

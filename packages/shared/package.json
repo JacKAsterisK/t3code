@@ -331,6 +331,10 @@
       "types": "./src/keybindingMatching.ts",
       "import": "./src/keybindingMatching.ts"
     },
+    "./threadAlertOwnership": {
+      "types": "./src/threadAlertOwnership.ts",
+      "import": "./src/threadAlertOwnership.ts"
+    },
     "./threadTranscript": {
       "types": "./src/threadTranscript.ts",
       "import": "./src/threadTranscript.ts"

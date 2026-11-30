@@ -13311,5 +13311,6 @@
   "dcb3d8070728e3ab": "{machine}에서 실행 중 또는 대기 중인 스레드 {count}개",
   "ab47f58386924b4f": "이전",
   "7f8cb8174c6d288f": "다음",
-  "7537ee2dca0db946": "이 PC"
+  "7537ee2dca0db946": "이 PC",
+  "f4619a7126cf06ac": "Failed to assign thread"
 }

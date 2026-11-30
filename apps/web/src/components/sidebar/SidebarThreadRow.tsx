@@ -1,4 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { shouldAlertForThread } from "@t3tools/shared/threadAlertOwnership";
+import { useThreadAlertOwnerId } from "../../hooks/useTaskOwners";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -751,6 +753,21 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+function WokeStatus({
+  ownerId,
+  children,
+}: {
+  readonly ownerId: string | null | undefined;
+  readonly children: ReactNode;
+}) {
+  const activeOwnerId = useThreadAlertOwnerId();
+  return (
+    <span role={shouldAlertForThread({ ownerId }, activeOwnerId) ? "status" : undefined}>
+      {children}
+    </span>
+  );
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1498,7 +1515,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             <AlarmClockIcon aria-hidden className="size-4 shrink-0" />
-            <span role="status">{topStatus.label}</span>
+            <WokeStatus ownerId={thread.ownerId}>{topStatus.label}</WokeStatus>
           </button>
         }
         label={
@@ -1818,9 +1835,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         >
                           <AlarmClockIcon aria-hidden className="size-3" />
-                          <span role="status">
+                          <WokeStatus ownerId={thread.ownerId}>
                             <T context="thread status: woke from snooze">Woke</T>
-                          </span>
+                          </WokeStatus>
                         </button>
                       }
                       label={

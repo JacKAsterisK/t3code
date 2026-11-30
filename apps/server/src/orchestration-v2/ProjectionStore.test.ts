@@ -132,10 +132,15 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     shells.filter((thread) => isListedThreadLineage(thread.lineage)).map(awareness),
   );
   assert.deepEqual(
-    activity.threads.map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt]),
+    activity.threads.map((thread) => [
+      thread.id,
+      thread.projectId,
+      thread.latestRunCompletedAt,
+      thread.ownerId,
+    ]),
     shells
       .filter((thread) => isListedThreadLineage(thread.lineage))
-      .map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt]),
+      .map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt, thread.ownerId]),
   );
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
   assert.isTrue(queryTransactions.every((transaction) => transaction !== null));
@@ -146,6 +151,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       .pipe(Effect.withTracer(tracer));
     assert.deepEqual(targeted.threads.map(awareness), [awareness(shell)]);
     assert.deepEqual(targeted.threads[0]?.archivedAt, shell.archivedAt);
+    assert.equal(targeted.threads[0]?.ownerId, shell.ownerId);
   }
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
 
@@ -385,6 +391,14 @@ it.effect("routes full projection reads to readers and retains uncommitted write
     assert.deepEqual(duringCommit, projection);
     const afterCommit = yield* store.getThreadProjection(threadId);
     assert.equal(afterCommit.thread.title, "Committed title");
+    yield* store.apply({
+      id: EventId.make("event:reader:owner-set"),
+      type: "thread.owner-set",
+      threadId,
+      occurredAt: afterCommit.thread.updatedAt,
+      payload: { ...afterCommit.thread, ownerId: "gavin" },
+    });
+    assert.equal((yield* store.getAgentAwarenessSnapshot(threadId)).threads[0]?.ownerId, "gavin");
     assert.equal(
       afterCommit.visibleTurnItems.find((row) => row.visibility === "inherited")?.item.title,
       "Committed command",
@@ -405,12 +419,11 @@ it.effect("routes full projection reads to readers and retains uncommitted write
           (yield* store.getMessagesById(threadId, [messageId])).get(messageId)?.text,
           "Uncommitted message",
         );
-        assert.equal(
-          (yield* store.getAgentAwarenessSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )?.title,
-          "Uncommitted title",
+        const awareness = (yield* store.getAgentAwarenessSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
         );
+        assert.equal(awareness?.title, "Uncommitted title");
+        assert.equal(awareness?.ownerId, "gavin");
         assert.equal(
           (yield* store.getThreadProjection(threadId)).thread.title,
           "Uncommitted title",

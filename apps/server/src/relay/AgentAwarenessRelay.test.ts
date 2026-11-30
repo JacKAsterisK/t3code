@@ -26,6 +26,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -38,6 +39,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as FleetUsers from "../lan/FleetUsers.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -339,7 +341,218 @@ const makeTestRelay = Effect.fnUntraced(function* (
   return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
 });
 
+const directory = (defaultOwnerId: string | null) => ({
+  ...FleetUsers.NO_FLEET_USERS,
+  defaultOwnerId,
+});
+
 describe("AgentAwarenessRelay", () => {
+  it.effect.each([
+    { ownerId: "gavin", defaultOwnerId: "gavin" },
+    { ownerId: null, defaultOwnerId: "gavin" },
+    { ownerId: "dan", defaultOwnerId: null },
+  ])(
+    "publishes approval, input and completion for owner $ownerId with default $defaultOwnerId",
+    ({ ownerId, defaultOwnerId }) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay().pipe(
+          Effect.provide(FleetUsers.layerStatic(directory(defaultOwnerId))),
+        );
+        for (const kind of ["command", "user_input"] as const) {
+          yield* Ref.set(
+            currentShell,
+            shell({
+              ownerId,
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make(kind),
+                kind,
+                createdAt: yield* DateTime.now,
+              },
+            }),
+          );
+          yield* relay.publishThread(THREAD_ID);
+        }
+        yield* Ref.set(currentShell, shell({ ownerId, status: "completed" }));
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map(({ state }) => state?.phase),
+          ["waiting_for_approval", "waiting_for_input", "completed"],
+        );
+      }),
+  );
+
+  it.effect("skips foreign threads during startup and live updates", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const foreign = shell({ ownerId: "dan" });
+      const { relay, currentShell, publications, shellReads } = yield* makeTestRelay({
+        catchUpThreads: [foreign],
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      }).pipe(Effect.provide(FleetUsers.layerStatic(directory("gavin"))));
+      yield* Ref.set(currentShell, foreign);
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(shellReads, [THREAD_ID]);
+      assert.isEmpty(publications);
+
+      const failed = { ...foreign, status: "failed" as const };
+      yield* Ref.set(currentShell, failed);
+      yield* Queue.offer(events, {
+        id: EventId.make("event:foreign-owner"),
+        threadId: THREAD_ID,
+        type: "thread.metadata-updated",
+        occurredAt: yield* DateTime.now,
+        payload: { ...failed, lastVisitedAt: null },
+      });
+      yield* Queue.take(pulls);
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(shellReads, [THREAD_ID, THREAD_ID]);
+      assert.isEmpty(publications);
+    }),
+  );
+
+  it.effect.each(["gavin", "dan"] as const)(
+    "uses the parent owner %s to publish a delegated wait",
+    (ownerId) =>
+      Effect.gen(function* () {
+        const parent = shell({ ownerId, status: "completed" });
+        const child = waitingChild({ ownerId: ownerId === "gavin" ? "dan" : "gavin" });
+        const { relay, publications } = yield* makeTestRelay({
+          readShell: (id) => Effect.succeed(id === CHILD_THREAD_ID ? child : parent),
+        }).pipe(Effect.provide(FleetUsers.layerStatic(directory("gavin"))));
+        yield* relay.publishThread(CHILD_THREAD_ID);
+        assert.deepEqual(
+          publications.map(({ state }) => [state?.threadId, state?.phase]),
+          ownerId === "gavin" ? [[THREAD_ID, "waiting_for_approval"]] : [],
+        );
+      }),
+  );
+
+  it.effect(
+    "clears an owner-set thread during a held completion without publishing the completion",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const pulls = yield* Queue.unbounded<void>();
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          domainEvents: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+          ),
+        }).pipe(Effect.provide(FleetUsers.layerStatic(directory("gavin"))));
+        yield* relay.start();
+        yield* Queue.take(pulls);
+        yield* Ref.set(currentShell, shell({ ownerId: "gavin" }));
+        yield* relay.publishThread(THREAD_ID);
+        const completed = shell({ ownerId: "gavin", status: "completed" });
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        const now = yield* DateTime.now;
+        const foreign = {
+          ...completed,
+          ownerId: "dan",
+          settledOverride: "settled" as const,
+          settledAt: now,
+        };
+        yield* Ref.set(currentShell, foreign);
+        yield* Queue.offer(events, {
+          id: EventId.make("event:reassign-held"),
+          type: "thread.owner-set",
+          threadId: THREAD_ID,
+          occurredAt: now,
+          payload: { ...foreign, lastVisitedAt: null },
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map(({ state }) => state?.phase ?? null),
+          ["running", null],
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(publications.length, 2);
+      }),
+  );
+
+  it.effect("rechecks ownership before retrying a failed completion", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: (attempt) => {
+          if (attempt === 2) throw new Error("Publish transport dropped");
+          return Response.json({ ok: true, deliveries: [] });
+        },
+      }).pipe(Effect.provide(FleetUsers.layerStatic(directory("gavin"))));
+      yield* Ref.set(currentShell, shell({ ownerId: "gavin" }));
+      yield* relay.publishThread(THREAD_ID);
+      const completed = shell({ ownerId: "gavin", status: "completed" });
+      yield* Ref.set(currentShell, completed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase),
+        ["running", "completed"],
+      );
+
+      yield* Ref.set(currentShell, { ...completed, ownerId: "dan" });
+      yield* TestClock.adjust("10 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase ?? null),
+        ["running", "completed", null],
+      );
+    }),
+  );
+
+  it.effect("reconciles active and published threads when the default owner changes", () =>
+    Effect.gen(function* () {
+      const defaults = yield* SubscriptionRef.make(directory("gavin"));
+      const fixed = yield* FleetUsers.FleetUsers.pipe(
+        Effect.provide(FleetUsers.layerStatic(directory("gavin"))),
+      );
+      const previouslyPublished = shell({ ownerId: "gavin" });
+      const nowEligible = shell({ id: SECOND_THREAD_ID, ownerId: "dan" });
+      const { relay, catchUp, publications } = yield* makeTestRelay({
+        // The previous row may be outside the active snapshot.
+        catchUpThreads: [nowEligible],
+        readShell: (id) => Effect.succeed(id === THREAD_ID ? previouslyPublished : nowEligible),
+      }).pipe(
+        Effect.provideService(FleetUsers.FleetUsers, {
+          ...fixed,
+          current: SubscriptionRef.get(defaults),
+          changes: SubscriptionRef.changes(defaults),
+        }),
+      );
+      yield* relay.start();
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(catchUp.activitySnapshotReads, 1);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.threadId ?? null),
+        [THREAD_ID],
+      );
+
+      yield* SubscriptionRef.set(defaults, { ...directory("gavin"), machineId: "renamed" });
+      yield* TestClock.adjust("1 second");
+      assert.equal(catchUp.activitySnapshotReads, 1);
+      yield* SubscriptionRef.set(defaults, directory("dan"));
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(catchUp.activitySnapshotReads, 2);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.threadId ?? null),
+        [THREAD_ID, SECOND_THREAD_ID, null],
+      );
+    }),
+  );
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(

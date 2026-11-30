@@ -280,6 +280,7 @@ interface MessagesTimelineProps {
   displayThreadKey?: string;
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
+  muteStatusAnnouncements?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
@@ -404,6 +405,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   routeThreadKey,
   displayThreadKey,
   announceTurnStatus = true,
+  muteStatusAnnouncements = false,
   onOpenToolDiff,
   onOpenThread,
   renderHtmlRender,
@@ -1224,6 +1226,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
       threadKey={announceTurnStatus ? listIdentityKey : null}
+      muteStatus={muteStatusAnnouncements}
       status={awaitingUser ?? (isWorking ? "working" : "idle")}
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}

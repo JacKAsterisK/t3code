@@ -4,15 +4,51 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { FleetUsersDirectory, ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentServerConfigsAtom, primaryServerConfigAtom } from "../state/server";
+import { m } from "../i18n/messages";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import {
+  environmentServerConfigsAtom,
+  primaryServerConfigAtom,
+  serverEnvironment,
+} from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { resolveSelfOwnerId } from "../taskOwners";
-import { useClientSettings } from "./useSettings";
+import { getClientSettings, subscribeClientSettings, useClientSettings } from "./useSettings";
+
+const localFleetUsersAtom = Atom.make((get): FleetUsersDirectory | null => {
+  const environmentId = get(localEnvironmentIdAtom);
+  return environmentId === null
+    ? null
+    : (get(serverEnvironment.configValueAtom(environmentId))?.fleetUsers ?? null);
+}).pipe(Atom.withLabel("web-local-fleet-users"));
+
+export function readThreadAlertOwnerId(registry: AtomRegistry.AtomRegistry): string | null {
+  return resolveSelfOwnerId(getClientSettings().taskOwnerSelf, registry.get(localFleetUsersAtom));
+}
+
+export function subscribeThreadAlertOwner(
+  registry: AtomRegistry.AtomRegistry,
+  listener: () => void,
+): () => void {
+  const unsubscribeConfig = registry.subscribe(localFleetUsersAtom, listener);
+  const unsubscribeSettings = subscribeClientSettings(listener);
+  return () => {
+    unsubscribeConfig();
+    unsubscribeSettings();
+  };
+}
+
+export function useThreadAlertOwnerId(): string | null {
+  const localFleetUsers = useAtomValue(localFleetUsersAtom);
+  const taskOwnerSelf = useClientSettings((settings) => settings.taskOwnerSelf);
+  return resolveSelfOwnerId(taskOwnerSelf, localFleetUsers);
+}
 
 /** The primary machine's fleet users, else any connected machine's: every machine shares them. */
 const fleetUsersDirectoryAtom = Atom.make((get): FleetUsersDirectory | null => {
@@ -55,8 +91,8 @@ export function useSetThreadOwner() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to assign thread",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: m(msg("Failed to assign thread")),
+          description: error instanceof Error ? error.message : m(msg("An error occurred.")),
         }),
       );
     }

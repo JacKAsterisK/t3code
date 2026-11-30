@@ -61,44 +61,82 @@ export function createThreadNotificationGate<Key>(
     clearTimeout(releases.get(key)?.timer);
     releases.delete(key);
   };
-  // Attention keys with a request id seen since the thread last stopped needing attention.
-  const attended = new Map<Key, Set<string>>();
+  // A request seen while foreign is still fresh for a live ownership handoff.
+  const attended = new Map<Key, Map<string, boolean>>();
+  const lastUnkeyedNotification = new Map<Key, string>();
+  const suppressCompletion = (key: Key, at: number | null) => {
+    skip(key, releases.get(key)?.at ?? null);
+    skip(key, at);
+    cancel(key);
+  };
   const attend = (
     key: Key,
     prior: ThreadNotificationObservation | undefined,
     next: ThreadNotificationObservation,
+    canNotify: boolean,
+    requestHandedOff: boolean,
   ): boolean => {
-    if (next.attention === null) {
+    const attention = next.attention;
+    if (attention === null) {
       attended.delete(key);
+      lastUnkeyedNotification.delete(key);
       return false;
     }
-    if (next.requestId === null) return next.attention !== prior?.attention;
-    const seen = attended.get(key);
-    if (seen?.has(next.attention)) return false;
-    if (seen) seen.add(next.attention);
-    else attended.set(key, new Set([next.attention]));
-    return true;
+    if (next.requestId === null) {
+      const shouldNotify =
+        canNotify &&
+        (attention !== prior?.attention ||
+          (requestHandedOff && lastUnkeyedNotification.get(key) !== attention));
+      if (shouldNotify) lastUnkeyedNotification.set(key, attention);
+      return shouldNotify;
+    }
+    let seen = attended.get(key);
+    if (seen === undefined) {
+      seen = new Map();
+      attended.set(key, seen);
+    }
+    const notified = seen.get(attention);
+    const shouldNotify = canNotify && (notified === undefined || (requestHandedOff && !notified));
+    seen.set(attention, notified === true || shouldNotify);
+    return shouldNotify;
   };
   return {
+    suppressCompletion,
     observe(
       key: Key,
       prior: ThreadNotificationObservation | undefined,
       next: ThreadNotificationObservation,
-      options: { readonly archived: boolean; readonly quiet: boolean; readonly snoozed: boolean },
+      options: {
+        readonly archived: boolean;
+        readonly quiet: boolean;
+        readonly snoozed: boolean;
+        readonly foreign?: boolean;
+        readonly requestHandedOff?: boolean;
+      },
     ): void {
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
-      const silenced = options.archived || options.quiet || options.snoozed;
+      const silenced = options.archived || options.quiet || options.snoozed || options.foreign;
       if (pending?.at === next.completedAt && !silenced) {
         if (pending.timer === undefined) release(key, pending.at);
         return;
       }
-      cancel(key);
-      // The first sighting, archived or snoozed threads, and stopped or silent runs never notify completion.
-      if (!prior || silenced) skip(key, next.completedAt);
-      const fresh = attend(key, prior, next);
-      if (!prior || options.archived) return;
-      if (fresh) {
+      if (options.foreign) {
+        suppressCompletion(key, next.completedAt);
+      } else {
+        cancel(key);
+        if (!prior || silenced) skip(key, next.completedAt);
+      }
+      const canNotify = prior !== undefined && !options.archived && !options.foreign;
+      const notifyAttention = attend(
+        key,
+        prior,
+        next,
+        canNotify,
+        options.requestHandedOff ?? false,
+      );
+      if (!canNotify) return;
+      if (notifyAttention) {
         notify(key, "input");
         return;
       }
@@ -123,11 +161,14 @@ export function createThreadNotificationGate<Key>(
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
+      for (const key of lastUnkeyedNotification.keys())
+        if (!keys.has(key)) lastUnkeyedNotification.delete(key);
     },
     clear(): void {
       for (const key of releases.keys()) cancel(key);
       handled.clear();
       attended.clear();
+      lastUnkeyedNotification.clear();
     },
   };
 }

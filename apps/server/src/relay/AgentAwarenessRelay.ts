@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/agentAwareness";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { shouldAlertForThread } from "@t3tools/shared/threadAlertOwnership";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
@@ -50,6 +51,7 @@ import {
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as FleetUsers from "../lan/FleetUsers.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -96,6 +98,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.unarchived":
     case "thread.deleted":
     case "thread.metadata-updated":
+    case "thread.owner-set":
     case "thread.pull-request-link-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
@@ -118,7 +121,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.unpinned":
     case "thread.pin-reordered":
     case "thread.active-reordered":
-    case "thread.owner-set":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.visited":
@@ -439,11 +441,13 @@ export const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const fleetUsers = Option.getOrUndefined(yield* Effect.serviceOption(FleetUsers.FleetUsers));
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
+  let reconcilePublishedOwners = false;
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
@@ -592,12 +596,32 @@ export const make = Effect.gen(function* () {
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
+    const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
+    const hasPublishedActivity = hasLivePublishedState(publishedStateByThread, threadId);
     if (
       threadShell !== null &&
       !isListedThreadLineage(threadShell.lineage) &&
-      !hasLivePublishedState(yield* Ref.get(publishedStateByThreadRef), threadId)
+      !hasPublishedActivity
     ) {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
+      return;
+    }
+    const activeOwnerId =
+      fleetUsers === undefined ? null : (yield* fleetUsers.current).defaultOwnerId;
+    if (threadShell !== null && !shouldAlertForThread(threadShell, activeOwnerId)) {
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+      if (hasPublishedActivity) {
+        yield* publishState({
+          projectId: threadShell.projectId,
+          state: null,
+          reason: "foreign-owner",
+        }).pipe(withRelayClientTracing);
+        yield* Ref.set(
+          publishedStateByThreadRef,
+          new Map(publishedStateByThread).set(threadId, CLEARED_PUBLISH_IDENTITY),
+        );
+      }
       return;
     }
     const thread =
@@ -614,10 +638,9 @@ export const make = Effect.gen(function* () {
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
-    const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
-      !hasLivePublishedState(publishedStateByThread, threadId)
+      !hasPublishedActivity
     ) {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
@@ -895,18 +918,30 @@ export const make = Effect.gen(function* () {
       ),
       (thread) => readAwarenessThread(thread.id),
     );
-    const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
-      environmentId,
-      startedAt,
-      projects: projectSnapshot.projects,
-      threads: [...activitySnapshot.threads, ...liveChildren.filter((thread) => thread !== null)],
-    });
-    if (activeThreadIds.length === 0) {
+    const activeThreadIds = new Set(
+      resolveAgentAwarenessRelayActiveThreadIds({
+        environmentId,
+        startedAt,
+        projects: projectSnapshot.projects,
+        threads: [...activitySnapshot.threads, ...liveChildren.filter((thread) => thread !== null)],
+      }),
+    );
+    if (reconcilePublishedOwners) {
+      reconcilePublishedOwners = false;
+      // Include any publication that was already in flight when the default changed.
+      yield* worker.drain;
+      const publishedStates = yield* Ref.get(publishedStateByThreadRef);
+      for (const threadId of publishedStates.keys()) {
+        if (hasLivePublishedState(publishedStates, threadId)) activeThreadIds.add(threadId);
+      }
+      for (const threadId of heldCompletions) activeThreadIds.add(threadId);
+    }
+    if (activeThreadIds.size === 0) {
       yield* Effect.logDebug("agent activity snapshot has no publishable threads");
       return "published" as const;
     }
     yield* Effect.logInfo("publishing active agent activity snapshot", {
-      count: activeThreadIds.length,
+      count: activeThreadIds.size,
     });
     yield* Effect.forEach(activeThreadIds, enqueueThreadPublish, { discard: true });
     yield* worker.drain;
@@ -961,6 +996,23 @@ export const make = Effect.gen(function* () {
 
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {
+      if (fleetUsers !== undefined) {
+        const defaultOwnerId = (yield* fleetUsers.current).defaultOwnerId;
+        yield* forkParked(
+          Stream.concat(
+            Stream.succeed(defaultOwnerId),
+            fleetUsers.changes.pipe(Stream.map((directory) => directory.defaultOwnerId)),
+          ).pipe(
+            Stream.changesWith((previous, next) => previous === next),
+            Stream.drop(1),
+            Stream.runForEach(() =>
+              Effect.sync(() => {
+                reconcilePublishedOwners = true;
+              }).pipe(Effect.andThen(Queue.offer(catchUpRequests, undefined))),
+            ),
+          ),
+        );
+      }
       const [relayConfig, publishEnabled] = yield* Effect.all([
         readRelayConfig.pipe(Effect.orElseSucceed(() => null)),
         readPublishAgentActivityEnabled.pipe(Effect.orElseSucceed(() => false)),

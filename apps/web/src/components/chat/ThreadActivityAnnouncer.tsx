@@ -49,6 +49,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   runId,
   runStatus,
   detailBehind,
+  muteStatus = false,
   level,
   entries,
   workspaceRoot,
@@ -57,6 +58,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   readonly threadKey: string | null;
   /** See isDetailBehindShell. */
   readonly detailBehind: boolean;
+  readonly muteStatus?: boolean;
   readonly level: ScreenReaderAnnouncements;
   /** The thread's entries before any are hidden; unread at the "status" level. */
   readonly entries: ReadonlyArray<TimelineEntry>;
@@ -102,6 +104,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
       return;
     }
     const waitingLabel = takeWaiting();
+    if (muteStatus) clear();
     if (detailBehind) {
       // The dropped step counts as unsaid, so it is read once the detail catches up.
       if (waitingLabel !== null && memoryRef.current !== null) {
@@ -132,15 +135,16 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
       clearDetail();
       return;
     }
+    const statusAnnouncement = muteStatus ? null : turn.announcement;
     if (detail.messages.length > 0) {
       // NVDA reads two regions written in the same frame in either order, so a
       // status that lands with a message is read as its last sentence.
       const text = asOneAnnouncement(
-        turn.announcement === null ? detail.messages : [...detail.messages, turn.announcement],
+        statusAnnouncement === null ? detail.messages : [...detail.messages, statusAnnouncement],
       );
       write(text, holdAfter(text));
-    } else if (turn.announcement !== null) {
-      announce(turn.announcement);
+    } else if (statusAnnouncement !== null) {
+      announce(statusAnnouncement);
       step.quietUntil = Math.max(step.quietUntil, Date.now() + ACTIVITY_GAP_MS);
     }
     // A waiting label is stale once its step is over or the level no longer reads steps.
@@ -169,6 +173,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     runId,
     runStatus,
     detailBehind,
+    muteStatus,
     level,
     entries,
     workspaceRoot,

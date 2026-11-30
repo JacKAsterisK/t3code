@@ -13380,5 +13380,6 @@
   "dcb3d8070728e3ab": "{count} en cours ou en attente sur {machine}",
   "ab47f58386924b4f": "Précédent",
   "7f8cb8174c6d288f": "Suivant",
-  "7537ee2dca0db946": "Ce PC"
+  "7537ee2dca0db946": "Ce PC",
+  "f4619a7126cf06ac": "Failed to assign thread"
 }

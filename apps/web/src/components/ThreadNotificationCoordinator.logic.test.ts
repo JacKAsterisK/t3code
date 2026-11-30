@@ -38,7 +38,10 @@ function harness() {
   const notify = vi.fn();
   const gate = createThreadNotificationGate<string>(notify);
   let prior: ThreadNotificationObservation | undefined;
-  const observe = (next: ThreadNotificationObservation, options = visible) => {
+  const observe = (
+    next: ThreadNotificationObservation,
+    options: Parameters<typeof gate.observe>[3] = visible,
+  ) => {
     gate.observe("thread", prior, next, options);
     prior = next;
   };
@@ -54,6 +57,17 @@ describe("createThreadNotificationGate", () => {
     expect(notify).not.toHaveBeenCalled();
     observe({ ...working, attention: "run-2:approval" }, snoozed);
     expect(notify.mock.calls).toEqual([["thread", "input"]]);
+  });
+
+  it("consumes a grace completion even if the foreign update temporarily removes it", () => {
+    using _timers = fakeTimers();
+    const { notify, observe } = harness();
+    observe(waking);
+    observe(woke(1));
+    observe(waking, { ...visible, foreign: true });
+    observe(woke(1));
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("notifies a completion immediately and only once", () => {

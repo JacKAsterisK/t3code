@@ -7,9 +7,10 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { shouldAlertForThread } from "@t3tools/shared/threadAlertOwnership";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { readThreadAlertOwnerId, subscribeThreadAlertOwner } from "../hooks/useTaskOwners";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
@@ -33,7 +35,10 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
+import {
+  resolveBackgroundThreadRequest,
+  type BackgroundThreadSnapshot,
+} from "./backgroundThreadAnnouncement";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
   createThreadNotificationGate,
@@ -48,9 +53,16 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: SidebarThreadStatus;
+  readonly request: BackgroundThreadSnapshot["request"];
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
+
+interface TrackedAlert {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  ownerId: string | null;
+}
 
 interface WatchedEnvironment {
   unsubscribe: () => void;
@@ -67,34 +79,48 @@ export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
-  const pending = new Map<
-    string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
-  >();
+  const pending = new Map<string, TrackedAlert & { notification: Notification }>();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  let activeOwnerId = readThreadAlertOwnerId(registry);
 
-  const trackNotification = (
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    notification: Notification,
-  ) => {
+  const trackNotification = (alert: TrackedAlert, notification: Notification) => {
     pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(notification.tag, { ...alert, notification });
     setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  const openToasts = new Map<string, TrackedAlert & { toastIds: Set<ToastId> }>();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
-    if (remaining.length === 0) openToasts.delete(key);
-    else openToasts.set(key, remaining);
+    const entry = openToasts.get(key);
+    entry?.toastIds.delete(toastId);
+    if (entry?.toastIds.size === 0) openToasts.delete(key);
   };
-  const closeToasts = (shouldClose: (key: string) => boolean) => {
-    for (const [key, toastIds] of openToasts) {
-      if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+  const closeToasts = (shouldClose: (key: string, entry: TrackedAlert) => boolean) => {
+    for (const [key, entry] of openToasts) {
+      if (!shouldClose(key, entry)) continue;
       openToasts.delete(key);
+      for (const toastId of entry.toastIds) toastManager.close(toastId);
     }
+  };
+  const closeAlerts = (shouldClose: (key: string, entry: TrackedAlert) => boolean) => {
+    closeToasts(shouldClose);
+    const count = pending.size;
+    for (const [tag, entry] of pending) {
+      if (!shouldClose(threadKey(entry), entry)) continue;
+      pending.delete(tag);
+      entry.notification.close();
+    }
+    if (count !== pending.size) setNotificationBadge(pending.size);
+  };
+  const reconcileAlertOwners = (
+    ownerId: string | null,
+    lookup?: (entry: TrackedAlert) => OrchestrationV2ThreadShell | undefined,
+  ) => {
+    closeAlerts((_key, entry) => {
+      const latest = lookup?.(entry);
+      if (latest !== undefined) entry.ownerId = latest.ownerId ?? null;
+      return !shouldAlertForThread(entry, ownerId);
+    });
   };
   const activeThread = () =>
     (router.state.matches.at(-1)?.params ?? {}) as {
@@ -114,15 +140,7 @@ export function startThreadNotifications(
     const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
-    const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
-    closeToasts(shouldClose);
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
-      entry.notification.close();
-      pending.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    closeAlerts((key) => hidden.has(key) || (live !== null && !live.has(key)));
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
@@ -136,6 +154,8 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
+    if (!shouldAlertForThread(thread, readThreadAlertOwnerId(registry))) return;
+    const alert = { environmentId, threadId: thread.id, ownerId: thread.ownerId ?? null };
     if (
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
@@ -157,9 +177,14 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
-      );
+      void playNotificationSound(kind, () => {
+        const latest = watched.get(environmentId)?.previous.get(thread.id);
+        return (
+          latest !== undefined &&
+          hasNotificationSound(getClientSettings().notificationMode) &&
+          shouldAlertForThread(latest.thread, readThreadAlertOwnerId(registry))
+        );
+      });
     }
     if (
       inAppNotificationsEnabled &&
@@ -167,7 +192,7 @@ export function startThreadNotifications(
       document.hasFocus() &&
       (active.environmentId !== environmentId || active.threadId !== thread.id)
     ) {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
+      const toastKey = threadKey(alert);
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -199,7 +224,9 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      const toastIds = openToasts.get(toastKey)?.toastIds ?? new Set<ToastId>();
+      toastIds.add(toastId);
+      openToasts.set(toastKey, { ...alert, toastIds });
       return;
     }
     if (
@@ -217,7 +244,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(alert, notification);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -274,7 +301,8 @@ export function startThreadNotifications(
         status === "approval" ||
         status === "failed" ||
         status === "limited";
-      const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+      const request = needsAttention ? resolveBackgroundThreadRequest(thread) : null;
+      const requestId = request?.requestId ?? null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
@@ -293,6 +321,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        request: request?.request ?? null,
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
@@ -300,12 +329,30 @@ export function startThreadNotifications(
       next.set(thread.id, state);
       changed.push([prior, state]);
     }
+    const reconnecting = entry.reconnecting;
     entry.reconnecting = false;
     entry.previous = next;
+    const ownerId = readThreadAlertOwnerId(registry);
+    if (pending.size > 0 || openToasts.size > 0) {
+      let rawById: Map<ThreadId, OrchestrationV2ThreadShell> | undefined;
+      reconcileAlertOwners(ownerId, (alert) => {
+        if (alert.environmentId !== environmentId) return undefined;
+        rawById ??= new Map(threads.map((thread) => [thread.id, thread]));
+        return rawById.get(alert.threadId);
+      });
+    }
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
+      const foreign = !shouldAlertForThread(state.thread, ownerId);
       entry.gate.observe(state.thread.id, prior, state, {
+        foreign,
+        requestHandedOff:
+          !reconnecting &&
+          !foreign &&
+          prior !== undefined &&
+          !shouldAlertForThread(prior.thread, ownerId) &&
+          state.request !== null,
         archived: state.thread.archivedAt !== null,
         quiet: state.raw.latestRunStopRequested === true,
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
@@ -378,14 +425,7 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeToasts((key) => !activeIds.has(parseThreadKey(key).environmentId));
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (activeIds.has(entry.environmentId)) continue;
-      entry.notification.close();
-      pending.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    closeAlerts((_key, entry) => !activeIds.has(entry.environmentId));
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -427,6 +467,19 @@ export function startThreadNotifications(
     syncEnvironments();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
+  const unsubscribeOwner = subscribeThreadAlertOwner(registry, () => {
+    const ownerId = readThreadAlertOwnerId(registry);
+    if (ownerId === activeOwnerId) return;
+    activeOwnerId = ownerId;
+    reconcileAlertOwners(ownerId);
+    for (const entry of watched.values()) {
+      for (const [threadId, state] of entry.previous) {
+        if (!shouldAlertForThread(state.thread, ownerId)) {
+          entry.gate.suppressCompletion(threadId, state.completedAt);
+        }
+      }
+    }
+  });
   const unsubscribeEnvironmentIds = registry.subscribe(
     environmentSummaries.environmentIdsAtom,
     () => {
@@ -444,6 +497,7 @@ export function startThreadNotifications(
 
   return () => {
     unsubscribeSettings();
+    unsubscribeOwner();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();

@@ -256,6 +256,7 @@ export interface FakeThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly ownerId?: string | null;
+  readonly snoozedUntil?: OrchestrationV2ThreadShell["snoozedUntil"];
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -380,6 +381,7 @@ function shellOf(thread: FakeThread, projectId = PROJECT_ID): OrchestrationV2Thr
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.ownerId === undefined ? {} : { ownerId: thread.ownerId }),
+    ...(thread.snoozedUntil === undefined ? {} : { snoozedUntil: thread.snoozedUntil }),
   };
 }
 

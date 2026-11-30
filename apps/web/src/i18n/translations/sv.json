@@ -13387,5 +13387,6 @@
   "dcb3d8070728e3ab": "{count} pågår eller väntar på {machine}",
   "ab47f58386924b4f": "Föregående",
   "7f8cb8174c6d288f": "Nästa",
-  "7537ee2dca0db946": "Den här datorn"
+  "7537ee2dca0db946": "Den här datorn",
+  "f4619a7126cf06ac": "Failed to assign thread"
 }

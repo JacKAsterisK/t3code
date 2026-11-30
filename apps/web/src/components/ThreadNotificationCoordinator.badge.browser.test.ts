@@ -1,16 +1,26 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { environmentCatalog } from "../connection/catalog";
+import { readThreadAlertOwnerId } from "../hooks/useTaskOwners";
+import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { serverEnvironment } from "../state/server";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  selfOwnerId: "",
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -76,6 +86,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    taskOwnerSelf: state.selfOwnerId,
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -90,6 +101,11 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
+const ONE = EnvironmentId.make("one");
+const TWO = EnvironmentId.make("two");
+const configAtom = Atom.family((_id: EnvironmentId | null) => Atom.make<ServerConfig | null>(null));
+const configWithOwner = (defaultOwnerId: string | null) =>
+  ({ fleetUsers: { users: [], machineId: null, defaultOwnerId } }) as unknown as ServerConfig;
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
@@ -113,6 +129,8 @@ class TestNotification extends EventTarget {
 const thread = {
   id: "thread",
   title: "Test thread",
+  ownerId: null as string | null,
+  backgroundWake: false,
   archivedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
@@ -131,6 +149,8 @@ function toV2ThreadShell(input: typeof thread) {
     id: input.id,
     projectId: "project",
     title: input.title,
+    ownerId: input.ownerId,
+    latestRunBackgroundWake: input.backgroundWake,
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
@@ -191,16 +211,45 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 }
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup() {
+function setup({ primary = true }: { primary?: boolean } = {}) {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
-  registry = AtomRegistry.make();
+  const catalog: EnvironmentCatalogState = {
+    isReady: true,
+    entries: new Map(
+      [ONE, TWO].map((environmentId) => [
+        environmentId,
+        {
+          target:
+            environmentId === ONE && primary
+              ? new PrimaryConnectionTarget({
+                  environmentId,
+                  label: environmentId,
+                  httpBaseUrl: "http://one.example.test",
+                  wsBaseUrl: "ws://one.example.test",
+                })
+              : new BearerConnectionTarget({
+                  environmentId,
+                  connectionId: environmentId,
+                  label: environmentId,
+                }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ]),
+    ),
+  };
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockImplementation(configAtom));
+  registry = AtomRegistry.make({ initialValues: [[environmentCatalog.catalogValueAtom, catalog]] });
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.selfOwnerId = "";
   state.settingsListeners.clear();
-  registry.set(environmentIdsAtom, ["one", "two"]);
+  registry.set(environmentIdsAtom, [ONE, TWO]);
+  registry.set(configAtom(ONE), configWithOwner("gavin"));
+  registry.set(configAtom(TWO), configWithOwner("dan"));
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
@@ -226,6 +275,8 @@ function setup() {
     },
   } as unknown as AnyRouter;
   return {
+    setLocalDefault: (ownerId: string | null) =>
+      registry.set(configAtom(ONE), configWithOwner(ownerId)),
     start: () => {
       stack.defer(startThreadNotifications(testRegistry, router));
     },
@@ -277,6 +328,152 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     state.shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
+  },
+);
+
+const completion = {
+  latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
+};
+
+it.each([
+  { title: "Thread completed", change: completion },
+  { title: "Approval needed", change: { hasPendingApprovals: true } },
+  { title: "Input needed", change: { hasPendingUserInput: true } },
+])(
+  "alerts eligible local and linked threads for $title, and badges only those scopes",
+  async ({ title, change }) => {
+    await using app = setup();
+    state.mode = "notifications-and-sound";
+    visibility = "hidden";
+    const eligible = { ownerId: "gavin", title: "Gavin's thread" };
+    const foreign = { ownerId: "dan", title: "Dan's thread" };
+    const other = { id: "other", title: "Unowned thread" };
+    const localForeign = { ...foreign, id: "foreign" };
+    const peerEligible = { ...eligible, id: "peer-owned" };
+    state.shells.set(ONE, shell(eligible, localForeign, other));
+    state.shells.set(TWO, shell(foreign, peerEligible, other));
+    app.start();
+    const update = (...threads: Partial<typeof thread>[]) =>
+      shell(...threads.map((thread) => ({ ...thread, ...change })));
+    state.shells.set(ONE, update(eligible, localForeign, other));
+    state.shells.set(TWO, update(foreign, peerEligible, other));
+    expect(TestNotification.sent.map((item) => [item.title, item.options.body])).toEqual([
+      [title, eligible.title],
+      [title, other.title],
+      [title, eligible.title],
+      [title, other.title],
+    ]);
+    expect(new Set(TestNotification.sent.map((item) => item.tag)).size).toBe(4);
+    expect(state.sound).toHaveBeenCalledTimes(4);
+    expect(state.badge).toHaveBeenLastCalledWith(4);
+
+    state.shells.set(ONE, update(foreign, other));
+    expect(TestNotification.sent.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 0]);
+    expect(state.badge).toHaveBeenLastCalledWith(3);
+    window.dispatchEvent(new Event("focus"));
+    expect(TestNotification.sent.map((item) => item.close.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+  },
+);
+
+it("uses the verified host or the device override when only linked configs exist", async () => {
+  await using app = setup({ primary: false });
+  expect(readThreadAlertOwnerId(registry)).toBeNull();
+  registry.set(hostEnvironmentIdAtom, ONE);
+  expect(readThreadAlertOwnerId(registry)).toBe("gavin");
+  state.selfOwnerId = "dan";
+  expect(readThreadAlertOwnerId(registry)).toBe("dan");
+  state.selfOwnerId = "";
+  app.setLocalDefault(null);
+  expect(readThreadAlertOwnerId(registry)).toBeNull();
+});
+
+it("keeps tracked ownership across disconnect when recalculating the badge", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set(TWO, shell({ hasPendingUserInput: true }));
+  state.shells.set(TWO, shell({ ownerId: "gavin", hasPendingUserInput: true }));
+  state.shells.set(TWO, { status: "cached", snapshot: Option.none() });
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.selfOwnerId = "dan";
+  app.changeSettings();
+  expect(TestNotification.sent[0]?.close).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  state.shells.set(TWO, shell({ ownerId: "dan", hasPendingUserInput: true }));
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
+it("closes foreign toasts and rejects late audio when the device identity changes", async () => {
+  await using app = setup();
+  state.inApp = true;
+  state.mode = "sound";
+  focused = true;
+  state.toast.mockReturnValueOnce("owned").mockReturnValueOnce("unowned");
+  app.setLocalDefault(null);
+  state.shells.set(TWO, shell({ ownerId: "dan" }, { id: "unowned" }));
+  app.start();
+  const waiting = (pendingRequestId: string) =>
+    shell(
+      { ownerId: "dan", hasPendingApprovals: true, pendingRequestId },
+      { id: "unowned", hasPendingUserInput: true },
+    );
+  state.shells.set(TWO, waiting("first"));
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  const ownedSound = state.sound.mock.calls[0]?.[1];
+  expect(ownedSound()).toBe(true);
+
+  app.setLocalDefault("gavin");
+  expect(state.closeToast.mock.calls).toEqual([["owned"]]);
+  expect(ownedSound()).toBe(false);
+  expect(state.sound.mock.calls[1]?.[1]()).toBe(true);
+  state.shells.set(TWO, waiting("fresh-foreign"));
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+  expect(TestNotification.sent).toHaveLength(0);
+
+  state.selfOwnerId = "dan";
+  app.changeSettings();
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+});
+
+it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
+  "alerts once when a live %s request is assigned to the recipient",
+  async (flag) => {
+    await using app = setup();
+    state.mode = "notifications-and-sound";
+    app.start();
+    const waiting = (ownerId: string) => shell({ ownerId, [flag]: true });
+    state.shells.set(TWO, waiting("dan"));
+    expect(TestNotification.sent).toHaveLength(0);
+    state.shells.set(TWO, waiting("gavin"));
+    expect(TestNotification.sent).toHaveLength(1);
+    const shouldPlay = state.sound.mock.calls[0]?.[1];
+    expect(shouldPlay()).toBe(true);
+    state.shells.set(TWO, waiting("dan"));
+    expect(shouldPlay()).toBe(false);
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+    state.shells.set(TWO, waiting("gavin"));
+    expect(TestNotification.sent).toHaveLength(1);
+  },
+);
+
+it.each(["thread", "device"] as const)(
+  "consumes an armed grace completion when %s ownership makes it foreign",
+  async (changed) => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    app.start();
+    const wake = { ...completion, ownerId: "gavin", backgroundWake: true };
+    state.shells.set(ONE, shell(wake));
+    if (changed === "thread") state.shells.set(ONE, shell({ ...wake, ownerId: "dan" }));
+    else app.setLocalDefault("dan");
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    if (changed === "device") app.setLocalDefault("gavin");
+    state.shells.set(ONE, shell(wake));
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(TestNotification.sent).toHaveLength(0);
   },
 );
 

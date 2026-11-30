@@ -72,6 +72,29 @@ describe("nextBackgroundThreadAnnouncement", () => {
     ]);
   });
 
+  it("consumes muted requests and completions without replaying them when eligible", () => {
+    const completed = { runStatus: "completed" as const };
+    expect(
+      speak([
+        { threads: [login({ muteStatus: true }), docs()] },
+        { threads: [login({ muteStatus: true, request: "approval" }), docs({ request: "input" })] },
+        { threads: [login({ muteStatus: true, request: "input" }), docs()] },
+        { threads: [login({ muteStatus: true, request: "input", ...completed }), docs(completed)] },
+        { threads: [login({ request: "input", ...completed }), docs(completed)] },
+        {
+          threads: [
+            login({ request: "input", requestId: "new-request", ...completed }),
+            docs(completed),
+          ],
+        },
+      ]),
+    ).toEqual([
+      "Needs your input: Update docs",
+      "Done: Update docs",
+      "Needs your input: Fix login redirect",
+    ]);
+  });
+
   it("announces each run's ending once", () => {
     expect(
       speak([

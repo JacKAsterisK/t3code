@@ -61,6 +61,21 @@ const regions = (container: HTMLElement) => {
 };
 
 describe("ThreadActivityAnnouncer", () => {
+  it("mutes the status sentence, keeps message detail, and consumes the transition", async () => {
+    await using screen = await render(announcer({ muteStatus: true }), { router: false });
+    const { detail, status } = regions(screen.container);
+    const entries = [prompt, message("Ready for review", "assistant"), command("git")];
+    await screen.rerender(
+      announcer({ muteStatus: true, entries, status: "approval", requestId: "a" }),
+    );
+    await expect.element(detail).toHaveTextContent("T3 Code: Ready for review");
+    expect(detail).not.toHaveTextContent("Needs approval");
+    expect(status).toBeEmptyDOMElement();
+    await screen.rerender(announcer({ entries, status: "approval", requestId: "a" }));
+    expect(status).toBeEmptyDOMElement();
+    await screen.rerender(announcer({ entries, status: "input", requestId: "b" }));
+    await expect.element(status).toHaveTextContent("Needs your input");
+  });
   it("drops a waiting step once the agent has moved on", async () => {
     // The announcer reads no route.
     await using screen = await render(announcer({ status: "idle", runStatus: "completed" }), {

@@ -13316,5 +13316,6 @@
   "dcb3d8070728e3ab": "{machine} で実行中または待機中のスレッドは {count} 件",
   "ab47f58386924b4f": "前へ",
   "7f8cb8174c6d288f": "次へ",
-  "7537ee2dca0db946": "このPC"
+  "7537ee2dca0db946": "このPC",
+  "f4619a7126cf06ac": "Failed to assign thread"
 }

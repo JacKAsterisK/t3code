@@ -777,7 +777,8 @@ it.live.each([{ linked: false }, { linked: true }])(
 );
 
 // Reftable repositories keep `ref: refs/heads/.invalid` in HEAD whatever is checked out.
-it.live("adopts a layout command's worktree in a reftable repository", (ctx) =>
+// This fixture runs a POSIX layout command with sh variable expansion.
+itWithPosixShell("adopts a layout command's worktree in a reftable repository", (ctx) =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run } = yield* fixture;

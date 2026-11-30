@@ -683,7 +683,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
-    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
+    const configInput = {
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
@@ -691,15 +691,27 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-    }).pipe(
-      Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, event);
-        return fetchedCatalogs.length === 0
-          ? next
-          : Option.map(next, (projection) =>
-              withFetchedMachineCatalogs(projection, fetchedCatalogs),
-            );
-      }),
+    } as const;
+    const configUpdates = subscribeDynamicWithSession(WS_METHODS.subscribeServerConfig, () =>
+      Effect.succeed(configInput),
+    ).pipe(
+      Stream.mapEffect(([session, event]) =>
+        session.initialConfig.pipe(
+          Effect.option,
+          Effect.map((sessionBootstrap): Update => (current) => {
+            const next = applyServerConfigProjection(current, event);
+            if (next === current) return current;
+            return Option.map(next, (projection) => {
+              const withSession = Option.isSome(sessionBootstrap)
+                ? { ...projection, sessionBootstrap: sessionBootstrap.value }
+                : projection;
+              return fetchedCatalogs.length === 0
+                ? withSession
+                : withFetchedMachineCatalogs(withSession, fetchedCatalogs);
+            });
+          }),
+        ),
+      ),
     );
     const catalogUpdates = machineCatalogs.pipe(
       Stream.map((catalogs): Update => (current) => {
@@ -1078,6 +1090,18 @@ export function createServerEnvironmentAtoms<R, E>(
       return { ...merged, providers: previousProviders };
     }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
+  const confirmedConfigValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ServerConfig | null => {
+      const bootstrap = get(options.initialConfigValueAtom(environmentId));
+      if (bootstrap === null) return null;
+      const projection = AsyncResult.getOrElse(
+        get(configProjectionFamily(environmentId)),
+        () => null,
+      );
+      // A projection can outlive its session, even when the next host reports the same version.
+      return projection?.sessionBootstrap === bootstrap ? projection.config : bootstrap;
+    }).pipe(Atom.withLabel(`environment-data:server:confirmed-config:${environmentId}`)),
+  );
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
       serverUpdateStateForServerVersion(
@@ -1570,6 +1594,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    confirmedConfigValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

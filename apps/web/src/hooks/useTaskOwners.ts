@@ -25,11 +25,24 @@ const localFleetUsersAtom = Atom.make((get): FleetUsersDirectory | null => {
   const environmentId = get(localEnvironmentIdAtom);
   return environmentId === null
     ? null
-    : (get(serverEnvironment.configValueAtom(environmentId))?.fleetUsers ?? null);
+    : (get(serverEnvironment.confirmedConfigValueAtom(environmentId))?.fleetUsers ?? null);
 }).pipe(Atom.withLabel("web-local-fleet-users"));
 
+function resolveThreadAlertOwnerId(
+  taskOwnerSelf: string,
+  directory: FleetUsersDirectory | null,
+): string | null {
+  if (taskOwnerSelf && directory && !directory.users.some((user) => user.id === taskOwnerSelf)) {
+    return null;
+  }
+  return resolveSelfOwnerId(taskOwnerSelf, directory);
+}
+
 export function readThreadAlertOwnerId(registry: AtomRegistry.AtomRegistry): string | null {
-  return resolveSelfOwnerId(getClientSettings().taskOwnerSelf, registry.get(localFleetUsersAtom));
+  return resolveThreadAlertOwnerId(
+    getClientSettings().taskOwnerSelf,
+    registry.get(localFleetUsersAtom),
+  );
 }
 
 export function subscribeThreadAlertOwner(
@@ -47,7 +60,7 @@ export function subscribeThreadAlertOwner(
 export function useThreadAlertOwnerId(): string | null {
   const localFleetUsers = useAtomValue(localFleetUsersAtom);
   const taskOwnerSelf = useClientSettings((settings) => settings.taskOwnerSelf);
-  return resolveSelfOwnerId(taskOwnerSelf, localFleetUsers);
+  return resolveThreadAlertOwnerId(taskOwnerSelf, localFleetUsers);
 }
 
 /** The primary machine's fleet users, else any connected machine's: every machine shares them. */

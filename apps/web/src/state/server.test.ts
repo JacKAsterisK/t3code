@@ -1,11 +1,14 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { readThreadAlertOwnerId } from "../hooks/useTaskOwners";
+import * as ClientSettings from "../hooks/useSettings";
 import { resolveShortcutCommand } from "../keybindings";
-import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createShortcutKeybindingsAtom,
   primaryRelayTracingAllowedAtom,
@@ -163,4 +166,36 @@ it("clears relay tracing permission when the primary session ends", () => {
   registry.set(sessionConfig, config([], false));
 
   expect(answers).toEqual([true, null, false]);
+});
+
+it("treats a device owner removed from the known roster as unknown for alerts", () => {
+  const confirmed = {
+    ...config([]),
+    fleetUsers: {
+      users: [{ id: "dan", name: "Dan" }],
+      machineId: "primary",
+      defaultOwnerId: "dan",
+    },
+  };
+  using setting = vi.spyOn(ClientSettings, "getClientSettings");
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [primaryEnvironmentIdAtom, PRIMARY],
+      [environmentSession.initialConfigValueAtom(PRIMARY), confirmed],
+    ],
+  });
+  registries.push(registry);
+
+  for (const [taskOwnerSelf, expected] of [
+    ["gavin", null],
+    ["dan", "dan"],
+    ["", "dan"],
+  ] as const) {
+    setting.mockReturnValue({ ...DEFAULT_CLIENT_SETTINGS, taskOwnerSelf });
+    expect(readThreadAlertOwnerId(registry)).toBe(expected);
+  }
+  const offline = AtomRegistry.make({ initialValues: [[localEnvironmentIdAtom, null]] });
+  registries.push(offline);
+  setting.mockReturnValue({ ...DEFAULT_CLIENT_SETTINGS, taskOwnerSelf: "gavin" });
+  expect(readThreadAlertOwnerId(offline)).toBe("gavin");
 });

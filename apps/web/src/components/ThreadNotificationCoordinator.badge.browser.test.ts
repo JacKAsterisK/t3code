@@ -5,6 +5,7 @@ import {
   EnvironmentRegistry,
   EnvironmentSupervisor,
   PrimaryConnectionTarget,
+  type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { Persistence } from "@t3tools/client-runtime/platform";
@@ -279,7 +280,7 @@ function configSubscription(cachedConfig?: ServerConfig) {
         target: hostTarget,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
         session: yield* SubscriptionRef.make(Option.some(session)),
-        prepared: yield* SubscriptionRef.make(Option.none()),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
@@ -344,7 +345,9 @@ function setup({
   };
   state.configLayer = subscription?.layer ?? null;
   if (!subscription) {
-    stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockImplementation(configAtom));
+    stack.use(
+      vi.spyOn(serverEnvironment, "confirmedConfigValueAtom").mockImplementation(configAtom),
+    );
   }
   registry = AtomRegistry.make({ initialValues: [[environmentCatalog.catalogValueAtom, catalog]] });
   const testRegistry = registry;
@@ -525,6 +528,24 @@ it("alerts the new default owner after a live fleet directory update without rec
   );
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Approval needed"]);
   expect(subscription.subscribeServerConfig).toHaveBeenCalledTimes(1);
+});
+
+it("alerts for a fresh linked question while host owner identity exists only in the cache", async () => {
+  const subscription = configSubscription(configWithOwner("gavin"));
+  await using app = setup({ subscription });
+  state.shells.set("two", shell({ ownerId: "dan" }));
+  app.start();
+  await vi.waitFor(() => {
+    expect(registry.get(serverEnvironment.configValueAtom(ONE))?.fleetUsers?.defaultOwnerId).toBe(
+      "gavin",
+    );
+  });
+  state.shells.set("two", shell({ ownerId: "dan", hasPendingUserInput: true }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Input needed"]);
+
+  await subscription.confirm(configWithOwner("dan"));
+  await vi.waitFor(() => expect(readThreadAlertOwnerId(registry)).toBe("dan"));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Input needed"]);
 });
 
 it("keeps tracked ownership across disconnect when recalculating the badge", async () => {

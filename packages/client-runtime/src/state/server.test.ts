@@ -41,9 +41,11 @@ import * as Socket from "effect/socket/Socket";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  type NetworkStatus,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
@@ -1303,6 +1305,57 @@ describe("server state projection", () => {
       ),
     ).toBe(live);
   });
+
+  it.effect("requires a projection from the current session for confirmed config", () =>
+    Effect.gen(function* () {
+      const bootstrap = { ...CONFIG };
+      const live = { ...CONFIG };
+      const replacementBootstrap = { ...CONFIG };
+      const initialConfig = Atom.make<ServerConfig | null>(bootstrap);
+      const runtime = Atom.runtime(
+        Layer.merge(
+          Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
+            entries: yield* SubscriptionRef.make<
+              ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+            >(new Map()),
+            networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+          }),
+          Layer.mock(Persistence.EnvironmentCacheStore)({}),
+        ),
+      );
+      const atoms = createServerEnvironmentAtoms(runtime, {
+        initialConfigValueAtom: () => initialConfig,
+      });
+      const environmentId = TARGET.environmentId;
+      const registry = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          AtomRegistry.make({
+            initialValues: [
+              [
+                atoms.configProjection({ environmentId, input: {} }),
+                AsyncResult.success({
+                  config: live,
+                  latestEvent: snapshotEvent(live),
+                  source: "live",
+                  sessionBootstrap: bootstrap,
+                }),
+              ],
+            ],
+          }),
+        ),
+        (registry) => Effect.sync(() => registry.dispose()),
+      );
+      const confirmed = atoms.confirmedConfigValueAtom(environmentId);
+      expect(registry.get(confirmed)).toBe(live);
+
+      registry.set(initialConfig, null);
+      expect(registry.get(confirmed)).toBeNull();
+      expect(registry.get(atoms.configValueAtom(environmentId))).toBe(live);
+
+      registry.set(initialConfig, replacementBootstrap);
+      expect(registry.get(confirmed)).toBe(replacementBootstrap);
+    }),
+  );
 
   it("merges fetched workspace snapshots only from servers that omit them", () => {
     const claude = ProviderInstanceId.make("claudeAgent");

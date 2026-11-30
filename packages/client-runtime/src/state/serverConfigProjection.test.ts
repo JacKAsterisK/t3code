@@ -33,6 +33,31 @@ describe("reuseUnchanged", () => {
 });
 
 describe("applyServerConfigProjection settingsUpdated", () => {
+  it("keeps the fleet directory when a 1.0.54 host sends a settings update", () => {
+    const fleetUsers = {
+      users: [{ id: "dan", name: "Dan" }],
+      machineId: "box",
+      defaultOwnerId: "dan",
+    };
+    const current = applyServerConfigProjection(Option.none(), {
+      type: "snapshot",
+      version: 1,
+      config: { settings: DEFAULT_SERVER_SETTINGS, fleetUsers } as unknown as ServerConfig,
+    });
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      linkedEnvironmentsEnabled: !DEFAULT_SERVER_SETTINGS.linkedEnvironmentsEnabled,
+    };
+    const next = applyServerConfigProjection(current, {
+      type: "settingsUpdated",
+      version: 1,
+      payload: { settings },
+    });
+    const config = Option.getOrThrow(next).config;
+    expect(config.settings.linkedEnvironmentsEnabled).toBe(settings.linkedEnvironmentsEnabled);
+    expect(config.fleetUsers).toEqual(fleetUsers);
+  });
+
   it("keeps unchanged settings sections when one field changes", () => {
     const settings = {
       favorites: [{ provider: "claude", model: "opus" }],

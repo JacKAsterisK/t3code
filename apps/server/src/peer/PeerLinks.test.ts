@@ -1088,6 +1088,52 @@ it.effect.each(["fleet", "unknown"] as const)(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("does not persist a manual listing label on a replacement fleet link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const hold = yield* Ref.make(false);
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const holdDescriptor = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (request.url.startsWith("/.well-known/t3/environment") && (yield* Ref.get(hold))) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+            return yield* httpEffect;
+          }),
+        { global: true },
+      );
+      const b = yield* servePeer(
+        box,
+        Layer.merge(McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers), holdDescriptor),
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* Ref.set(b.descriptor, { ...box, label: "Manual rename" });
+      yield* Ref.set(hold, true);
+
+      const listing = yield* a.links.list.pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET secret_name = 'replacement-fleet-secret', provenance = 'fleet',
+            fleet_machine_id = 'box', label = 'Fleet Box'
+        WHERE environment_id = ${box.environmentId}
+      `;
+      yield* Deferred.succeed(release, undefined);
+
+      expect(yield* Fiber.join(listing)).toMatchObject([
+        { environmentId: box.environmentId, label: "Manual rename", status: "reachable" },
+      ]);
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).label).toBe("Fleet Box");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it("reads Node's TLS verification code from anywhere in a cause chain", () => {
   for (const code of [
     "DEPTH_ZERO_SELF_SIGNED_CERT",

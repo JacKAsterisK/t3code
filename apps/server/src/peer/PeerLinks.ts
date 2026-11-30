@@ -676,20 +676,23 @@ const make = Effect.gen(function* () {
     linkWith(input, true);
 
   /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
-  const withLabel = (link: PeerLink, label: string) =>
+  const withLabel = (row: PeerLinkRow, link: PeerLink, label: string) =>
     label === link.label
       ? Effect.succeed(link)
       : sql`
           UPDATE peer_environment_links SET label = ${label}
-          WHERE environment_id = ${link.environmentId}
+          WHERE environment_id = ${row.environment_id}
+            AND secret_name = ${row.secret_name}
+            AND provenance = ${row.provenance}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
+    row: PeerLinkRow,
     link: PeerLink,
-    requiresFleetPin: boolean,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
+    const requiresFleetPin = row.provenance !== "manual";
     const trusted =
       requiresFleetPin && Option.isSome(fleetTrust) ? yield* fleetTrust.value.current : [];
     const urls = requiresFleetPin
@@ -706,23 +709,17 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    return { ...(yield* withLabel(row, link, answered.value.label)), status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, (row) =>
-      toLink(row).pipe(
-        Effect.map((link) => ({ link, requiresFleetPin: row.provenance !== "manual" })),
-      ),
+      toLink(row).pipe(Effect.map((link) => ({ row, link }))),
     );
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(
-      links,
-      ({ link, requiresFleetPin }) => statusOf(link, requiresFleetPin, now),
-      {
-        concurrency: "unbounded",
-      },
-    );
+    return yield* Effect.forEach(links, ({ row, link }) => statusOf(row, link, now), {
+      concurrency: "unbounded",
+    });
   });
 
   const fleetLinks: PeerLinks["Service"]["fleetLinks"] = sql<{
@@ -928,7 +925,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
+        link: yield* withLabel(row.value, link, peer.label),
         url,
         token: new TextDecoder().decode(stored.value),
         ...(requiresFleetPin ? { requiresFleetPin: true } : {}),

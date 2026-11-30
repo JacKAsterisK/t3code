@@ -686,14 +686,23 @@ const make = Effect.gen(function* () {
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
+    requiresFleetPin: boolean,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
+    const trusted =
+      requiresFleetPin && Option.isSome(fleetTrust) ? yield* fleetTrust.value.current : [];
+    const urls = requiresFleetPin
+      ? link.urls.filter((url) => trusted.some((peer) => peer.origin === url))
+      : link.urls;
     // A race over no addresses never settles.
-    if (link.urls.length === 0) return { ...link, status: "unreachable" };
+    if (urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
-      link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+      urls.map((url) =>
+        answersAs(url, link.environmentId).pipe(
+          Effect.provideService(Fleet.RequireFleetPin, requiresFleetPin),
+          Effect.flatMap(Effect.fromOption),
+        ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
@@ -701,11 +710,19 @@ const make = Effect.gen(function* () {
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* Effect.forEach(yield* readRows, (row) =>
+      toLink(row).pipe(
+        Effect.map((link) => ({ link, requiresFleetPin: row.provenance !== "manual" })),
+      ),
+    );
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
-      concurrency: "unbounded",
-    });
+    return yield* Effect.forEach(
+      links,
+      ({ link, requiresFleetPin }) => statusOf(link, requiresFleetPin, now),
+      {
+        concurrency: "unbounded",
+      },
+    );
   });
 
   const fleetLinks: PeerLinks["Service"]["fleetLinks"] = sql<{

@@ -1040,6 +1040,54 @@ it.effect("reads live fleet pins outside the link layer that supplied the trust 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each(["fleet", "unknown"] as const)(
+  "lists a %s link without its pin as unreachable while still probing manual links",
+  (provenance) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* layerLinkingEnvironment(laptop).pipe(
+          Layer.provideMerge(Fleet.layerTrust),
+          Layer.build,
+        );
+        const links = Context.get(context, PeerLinks.PeerLinks);
+        const sql = Context.get(context, SqlClient.SqlClient);
+        const trust = Context.get(context, Fleet.FleetPeerTrust);
+        const fleet = yield* serveApart(box);
+        const manualDescriptor = descriptorOf("environment-manual", "Manual");
+        const manual = yield* serveApart(manualDescriptor);
+        for (const peer of [fleet, manual]) {
+          const pairing = yield* peer.auth.issuePairingCredential();
+          yield* links.link({ url: peer.url, pairingCode: pairing.credential, access: "auto" });
+        }
+        yield* sql`UPDATE peer_environment_links SET provenance = ${provenance}
+          WHERE environment_id = ${box.environmentId}`;
+        yield* trust.replace([
+          { origin: fleet.url, certificate: "synthetic", publicKeySha256: "0".repeat(64) },
+        ]);
+        yield* trust.replace([]);
+        yield* Ref.set(fleet.descriptor, { ...box, label: "Untrusted label" });
+        yield* Ref.set(manual.descriptor, { ...manualDescriptor, label: "Manual renamed" });
+        yield* Ref.set(fleet.probes, 0);
+        yield* Ref.set(manual.probes, 0);
+
+        const summaries = yield* links.list;
+        expect({
+          fleet: summaries.find((link) => link.environmentId === box.environmentId),
+          fleetLabel: Option.getOrThrow(yield* links.get(box.environmentId)).label,
+          fleetProbes: yield* Ref.get(fleet.probes),
+          manual: summaries.find((link) => link.environmentId === manualDescriptor.environmentId),
+          manualProbes: yield* Ref.get(manual.probes),
+        }).toMatchObject({
+          fleet: { label: box.label, status: "unreachable" },
+          fleetLabel: box.label,
+          fleetProbes: 0,
+          manual: { label: "Manual renamed", status: "reachable" },
+          manualProbes: 1,
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it("reads Node's TLS verification code from anywhere in a cause chain", () => {
   for (const code of [
     "DEPTH_ZERO_SELF_SIGNED_CERT",

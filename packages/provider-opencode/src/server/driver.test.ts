@@ -715,11 +715,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     let skillsRead = yield* Deferred.make<void>();
     let skillAdded = false;
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
-    const send = (event: string, directory: string) =>
+    const send = (event: string, cwd: string) =>
       Effect.sync(() => {
         const data = event.replace(
           '"directory":"/work"',
-          `"directory":${JSON.stringify(directory)}`,
+          `"directory":${JSON.stringify(NodePath.resolve(cwd))}`,
         );
         const frame = new TextEncoder().encode(`data: ${data}\n\n`);
         for (const stream of streams) {

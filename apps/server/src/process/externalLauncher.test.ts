@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the Windows launch smoke tests use filesystem notifications to observe real PowerShell launches.
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -1225,6 +1226,17 @@ it.effect.skipIf(windowsHost)("does not open Zed with the OpenZFS zed daemon on 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+const makeEditorHome = Effect.fnUntraced(function* (prefix: string, platform: NodeJS.Platform) {
+  const fs = yield* FileSystem.FileSystem;
+  const path =
+    platform === "win32"
+      ? yield* Path.Path
+      : yield* Path.Path.pipe(Effect.provide(NodePath.layerPosix));
+  const temp = yield* fs.makeTempDirectoryScoped({ prefix });
+  const home = windowsHost && platform !== "win32" ? temp.replaceAll("\\", "/") : temp;
+  return { fs, home, path: withSystemBin(path, path.join(home, "system-bin")) };
+});
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
   { editor: "idea", installPath: "Applications/IntelliJ IDEA 2026.1.4.app/Contents/MacOS/idea" },
@@ -1232,9 +1244,7 @@ it.effect.each([
   "discovers and launches $editor from a versioned macOS bundle",
   ({ editor, installPath }) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-versioned-" });
+      const { fs, path, home } = yield* makeEditorHome("t3-editor-versioned-", "darwin");
       const executable = path.join(home, installPath);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1253,7 +1263,8 @@ it.effect.each([
         Effect.provide(
           layerTest({
             platform: "darwin",
-            env: { HOME: home, PATH: path.join(home, "empty") },
+            env: { HOME: home, PATH: "" },
+            path,
             onSpawn: (command) => {
               spawned = command;
             },
@@ -1276,44 +1287,28 @@ it.effect.each([
 
 it.effect("matches macOS bundles on the name boundary only", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const unrelatedHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-unrelated-" });
-    const unrelated = path.join(
-      unrelatedHome,
-      "Applications/WebStormHelper.app/Contents/MacOS/webstorm",
-    );
-    yield* fs.makeDirectory(path.dirname(unrelated), { recursive: true });
-    yield* fs.writeFileString(unrelated, "#!/bin/sh\n");
-    yield* fs.chmod(unrelated, 0o755);
-
-    const editorsFor = (home: string) =>
+    const editorsFor = (bundle: string) =>
       Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        return yield* launcher.resolveAvailableEditors();
-      }).pipe(
-        Effect.provide(
-          layerTest({ platform: "darwin", env: { HOME: home, PATH: path.join(home, "bin") } }),
-        ),
-      );
+        const { fs, path, home } = yield* makeEditorHome("t3-editor-bundle-", "darwin");
+        const executable = path.join(home, "Applications", bundle, "Contents/MacOS/webstorm");
+        yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+        yield* fs.writeFileString(executable, "#!/bin/sh\n");
+        yield* fs.chmod(executable, 0o755);
+        return yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+          launcher.resolveAvailableEditors(),
+        ).pipe(
+          Effect.provide(layerTest({ platform: "darwin", env: { HOME: home, PATH: "" }, path })),
+        );
+      });
 
-    assert.notInclude(yield* editorsFor(unrelatedHome), "webstorm");
-
-    const exactHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-exact-" });
-    const exact = path.join(exactHome, "Applications/WebStorm.app/Contents/MacOS/webstorm");
-    yield* fs.makeDirectory(path.dirname(exact), { recursive: true });
-    yield* fs.writeFileString(exact, "#!/bin/sh\n");
-    yield* fs.chmod(exact, 0o755);
-
-    assert.include(yield* editorsFor(exactHome), "webstorm");
+    assert.notInclude(yield* editorsFor("WebStormHelper.app"), "webstorm");
+    assert.include(yield* editorsFor("WebStorm.app"), "webstorm");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-insiders-" });
+    const { fs, path, home } = yield* makeEditorHome("t3-editor-insiders-", "darwin");
     // The real Insiders bundle ships both `code-insiders` and `code`.
     const bin = path.join(
       home,
@@ -1335,7 +1330,8 @@ it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
       Effect.provide(
         layerTest({
           platform: "darwin",
-          env: { HOME: home, PATH: path.join(home, "empty") },
+          env: { HOME: home, PATH: "" },
+          path,
           onSpawn: (command) => {
             spawned = command;
           },
@@ -1367,9 +1363,7 @@ it.effect.each([
   "discovers a numbered JetBrains Toolbox script on $platform",
   ({ platform, scripts, suffix, ...row }) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-toolbox-numbered-" });
+      const { fs, path, home } = yield* makeEditorHome("t3-toolbox-numbered-", platform);
       const dir = path.join(home, scripts);
       yield* fs.makeDirectory(dir, { recursive: true });
       for (const name of ["idea10", "idea2"]) {
@@ -1386,10 +1380,11 @@ it.effect.each([
       const resolved = yield* resolveEditorCommand(editor, {
         HOME: home,
         LOCALAPPDATA: home,
-        PATH: path.join(home, "empty"),
+        PATH: platform === "win32" ? path.join(home, "empty") : "",
         PATHEXT: ".COM;.EXE;.BAT;.CMD",
       }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(Path.Path, path),
         // Keep IDEs installed on the host out of system locations such as /Applications.
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,

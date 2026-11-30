@@ -337,9 +337,9 @@ describe("third-party license generation", () => {
 
     expect(manifest.entries.find((entry) => entry.name === "demo-dependency")?.noticeText).toBe(
       [
-        "dist/third-party/NOTICE.txt\n\nNested notice",
+        `${NodePath.join("dist", "third-party", "NOTICE.txt")}\n\nNested notice`,
         "LICENSE\n\nDemo MIT license text",
-        "LICENSES/OFL-Carlito.txt\n\nFont license",
+        `${NodePath.join("LICENSES", "OFL-Carlito.txt")}\n\nFont license`,
       ].join("\n\n---\n\n"),
     );
   });

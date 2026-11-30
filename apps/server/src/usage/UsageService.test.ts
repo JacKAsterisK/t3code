@@ -2711,7 +2711,8 @@ describe("UsageService", () => {
   it.effect("keeps Antigravity history from a removed instance's T3-managed profile", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
-      const prefix = "usage-service-antigravity-removed-profile-test";
+      // Keep the profile and its SQLite journal under the Windows path limit.
+      const prefix = "ag-removed";
       const stateDir = NodePath.join(home, prefix, "userdata");
       const conversations = NodePath.join(
         stateDir,

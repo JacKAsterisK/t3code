@@ -32,7 +32,8 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   statfs: (path: string) => {
     host.statfsCalls++;
     if (host.hangStatfs) return new Promise(() => {});
-    const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
+    const disk =
+      /[\\/]worktrees$/.test(path) && host.worktreesDisk ? host.worktreesDisk : host.disk;
     return Promise.resolve({ ...disk });
   },
 }));

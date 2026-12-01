@@ -8,6 +8,7 @@ import * as NodeModule from "node:module";
 import { createPackageWithOptions } from "@electron/asar";
 import {
   assertPortableZipLength,
+  PORTABLE_ZIP_ENTRY_MAX_BYTES,
   PORTABLE_ZIP_MAX_BYTES,
   readPortableZip,
   strictJson,
@@ -28,6 +29,29 @@ it("admits finite ZIP lengths through 768 MiB and refuses both byte boundaries w
     ["three", Buffer.from("c")],
   ]);
   NodeAssert.deepEqual(readPortableZip(zip(files)), files);
+});
+it("bounds each portable ZIP entry at 384 MiB without giant fixtures", () => {
+  NodeAssert.equal(PORTABLE_ZIP_ENTRY_MAX_BYTES, 384 * 1024 ** 2);
+  const files = new Map([
+    ["one", Buffer.from("a")],
+    ["two", Buffer.from("b")],
+    ["three", Buffer.from("c")],
+  ]);
+  // Declare the first entry's expanded length in both headers; the bound runs before inflation.
+  const declared = (length: number) => {
+    const bytes = Buffer.from(zip(files, 0, true));
+    bytes.writeUInt32LE(length, 22);
+    bytes.writeUInt32LE(length, bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+    return bytes;
+  };
+  NodeAssert.throws(
+    () => readPortableZip(declared(PORTABLE_ZIP_ENTRY_MAX_BYTES + 1)),
+    /exceeds bounds/u,
+  );
+  NodeAssert.throws(
+    () => readPortableZip(declared(PORTABLE_ZIP_ENTRY_MAX_BYTES)),
+    (error: Error) => !/exceeds bounds/u.test(error.message),
+  );
 });
 function patchHeader(
   bytes: Uint8Array,

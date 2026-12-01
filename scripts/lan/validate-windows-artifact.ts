@@ -11,6 +11,7 @@ import { BUILD_INPUT_FILES, BuildLock, sha256 } from "./hub-distribution.ts";
 import {
   WindowsArtifactPolicy,
   TOOLCHAIN_LIMITS,
+  PORTABLE_ZIP_ENTRY_MAX_BYTES,
   PORTABLE_ZIP_MAX_BYTES,
   strictJson,
   relativeWindowsPath,
@@ -187,7 +188,7 @@ const tree = async (root: string, hashesOnly = false) => {
         total += stat.size;
         if (total > 8 * 1024 ** 3)
           throw new Error("Validation tree exceeds its bounded local inventory size.");
-        const bytes = await safeFile(file, 256 * 1024 ** 2);
+        const bytes = await safeFile(file, PORTABLE_ZIP_ENTRY_MAX_BYTES);
         result.set(name, { bytes, length: bytes.length, sha256: sha256(bytes) });
       }
     }

@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { BuildLock, sha256 } from "./hub-distribution.ts";
 import {
   crc32,
+  PORTABLE_ZIP_ENTRY_MAX_BYTES,
   PORTABLE_ZIP_MAX_BYTES,
   relativeWindowsPath,
   strictJson,
@@ -134,7 +135,8 @@ export function deterministicPortableZip(files: ReadonlyMap<string, Uint8Array>)
       header = Buffer.alloc(30),
       directory = Buffer.alloc(46),
       crc = crc32(bytes);
-    if (bytes.length > 256 * 1024 ** 2) throw new Error("Portable ZIP entry exceeds bounds.");
+    if (bytes.length > PORTABLE_ZIP_ENTRY_MAX_BYTES)
+      throw new Error("Portable ZIP entry exceeds bounds.");
     header.writeUInt32LE(0x04034b50);
     header.writeUInt16LE(20, 4);
     header.writeUInt16LE(0x800, 6);

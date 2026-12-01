@@ -238,6 +238,9 @@ export function crc32(bytes: Uint8Array): number {
 
 export { PORTABLE_ZIP_MAX_BYTES };
 
+// Largest single file in a portable package. The packed server.asar grew past 256 MiB in 1.0.55.
+export const PORTABLE_ZIP_ENTRY_MAX_BYTES = 384 * 1024 ** 2;
+
 export function assertPortableZipLength(length: number): void {
   if (!Number.isSafeInteger(length) || length < 22 || length > PORTABLE_ZIP_MAX_BYTES)
     fail(`ZIP exceeds the local validator's ${PORTABLE_ZIP_MAX_BYTES / 1024 ** 2} MiB bound.`);
@@ -326,7 +329,8 @@ export function readPortableZip(input: Uint8Array): ReadonlyMap<string, Uint8Arr
     )
       fail("ZIP local header differs from directory.");
     expanded += length;
-    if (length > 256 * 1024 ** 2 || expanded > 2 * 1024 ** 3) fail("Expanded ZIP exceeds bounds.");
+    if (length > PORTABLE_ZIP_ENTRY_MAX_BYTES || expanded > 2 * 1024 ** 3)
+      fail("Expanded ZIP exceeds bounds.");
     const encoded = bytes.subarray(data, data + compressed);
     const decoded =
       method === 0

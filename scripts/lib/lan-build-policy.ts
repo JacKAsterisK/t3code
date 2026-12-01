@@ -61,9 +61,14 @@ export const lanBuildEnvironment = (selection: LanBuildSelection | undefined) =>
 export function transformLanIndexHtml(
   html: string,
   identity: LanBuildIdentity | undefined,
-  entryPath: string,
+  filename: string,
+  webRoot: string,
 ): string {
-  if (identity === undefined || entryPath !== "index.html") return html;
+  if (identity === undefined) return html;
+  // Vite can preserve the request's filename casing on a case-insensitive filesystem.
+  const entryPath = NodeFS.realpathSync.native(NodePath.resolve(webRoot, filename));
+  const mainPath = NodeFS.realpathSync.native(NodePath.join(webRoot, "index.html"));
+  if (entryPath !== mainPath) return html;
   const escaped = identity.productName.replace(
     /[&<>"']/gu,
     (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!,

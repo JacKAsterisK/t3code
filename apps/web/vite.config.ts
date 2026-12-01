@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Vite bootstrap reads only public branding inputs before an Effect runtime exists.
 import * as NodeZlib from "node:zlib";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -338,7 +339,12 @@ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 function lanBrandingPlugin(): Plugin {
   return {
     name: "t3code:lan-branding",
-    transformIndexHtml: (html) => transformLanIndexHtml(html, lanIdentity),
+    transformIndexHtml: (html, ctx) =>
+      transformLanIndexHtml(
+        html,
+        lanIdentity,
+        NodePath.relative(import.meta.dirname, ctx.filename),
+      ),
     generateBundle() {
       if (lanIdentity !== undefined)
         this.emitFile({

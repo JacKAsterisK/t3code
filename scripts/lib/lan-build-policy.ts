@@ -61,8 +61,9 @@ export const lanBuildEnvironment = (selection: LanBuildSelection | undefined) =>
 export function transformLanIndexHtml(
   html: string,
   identity: LanBuildIdentity | undefined,
+  entryPath: string,
 ): string {
-  if (identity === undefined) return html;
+  if (identity === undefined || entryPath !== "index.html") return html;
   const escaped = identity.productName.replace(
     /[&<>"']/gu,
     (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!,

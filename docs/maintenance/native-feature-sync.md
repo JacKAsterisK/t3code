@@ -107,6 +107,8 @@ decision and may need a normal close before this update.
   telemetry and cloud conditions cover the upstream analytics and relay changes.
 - Regenerate the production stage locks from the root lock with the fleet keyring
   dependency and the updated Cursor and Effect patches (row 11).
+- Upstream #44015 added `epub-preview.html` as a second Vite entry. Scope LAN
+  HTML branding and its three-anchor check to the main entry, `index.html`.
 
 ## 2026-11-26 sync decisions
 

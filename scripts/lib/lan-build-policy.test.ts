@@ -40,10 +40,11 @@ it("brands only public HTML and PWA labels while preserving embedded scripts and
   const script = '<script>const label = "T3 Code";</script>';
   const html = `${script}<title>T3 Code (Beta)</title><div aria-label="T3 Code splash screen"><img alt="T3 Code"></div>`;
   const selected = { ...identity(), productName: "LAN & Fixture" };
-  const result = transformLanIndexHtml(html, selected);
-  NodeAssert.equal(result.includes(script), true);
-  NodeAssert.equal(result.includes("<title>LAN &amp; Fixture</title>"), true);
-  NodeAssert.equal(transformLanIndexHtml(html, undefined), html);
+  NodeAssert.equal(
+    transformLanIndexHtml(html, selected, "index.html"),
+    `${script}<title>LAN &amp; Fixture</title><div aria-label="LAN &amp; Fixture splash screen"><img alt="LAN &amp; Fixture"></div>`,
+  );
+  NodeAssert.equal(transformLanIndexHtml(html, undefined, "index.html"), html);
   NodeAssert.equal(
     JSON.parse(
       transformLanWebManifest(
@@ -54,10 +55,18 @@ it("brands only public HTML and PWA labels while preserving embedded scripts and
     selected.productName,
   );
   NodeAssert.throws(
-    () => transformLanIndexHtml("<title>changed template</title>", selected),
+    () => transformLanIndexHtml("<title>changed template</title>", selected, "index.html"),
     /anchors/u,
   );
 });
+
+it.each(["epub-preview.html", "preview/index.html"])(
+  "leaves the non-main HTML entry %s unchanged under a LAN policy",
+  (entryPath) => {
+    const html = '<title>EPUB preview</title><div id="t3-epub-preview"></div>';
+    NodeAssert.equal(transformLanIndexHtml(html, identity(), entryPath), html);
+  },
+);
 
 it("compiler policy digest binds all entries to one immutable public identity", () => {
   const selected = {
